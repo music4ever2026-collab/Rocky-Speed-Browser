@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
         boolean desktop,loading,finished,failed;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
+        final MediaCompatibility mediaCompatibility=new MediaCompatibility();
     }
 
     @Override public void onCreate(Bundle state) {
@@ -161,7 +162,7 @@ public final class MainActivity extends Activity {
         chrome.addView(findBar);findBar.setVisibility(View.GONE);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
-        status=label("",12,MUTED);status.setMaxLines(2);chrome.addView(status);status.setVisibility(View.GONE);
+        status=label("",12,MUTED);status.setMaxLines(3);chrome.addView(status);status.setVisibility(View.GONE);
         webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);layout.addView(webHost,new LinearLayout.LayoutParams(-1,0,1));
         restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
         FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
@@ -196,8 +197,8 @@ public final class MainActivity extends Activity {
         boolean url=t!=null&&BrowserPolicy.webUri(t.url)!=null;
         PopupMenu m=new PopupMenu(this,anchor);
         menuAction(m,"Adresse öffnen / suchen",true,this::submitAddress);
-        menuAction(m,"Zurück",web&&t.web.canGoBack(),()->{Tab a=active();if(a!=null&&a.web!=null&&a.web.canGoBack())a.web.goBack();});
-        menuAction(m,"Vorwärts",web&&t.web.canGoForward(),()->{Tab a=active();if(a!=null&&a.web!=null&&a.web.canGoForward())a.web.goForward();});
+        menuAction(m,"Zurück",web&&t.web.canGoBack(),()->historyPage(false));
+        menuAction(m,"Vorwärts",web&&t.web.canGoForward(),()->historyPage(true));
         menuAction(m,web&&t.loading?"Stopp":"Neu laden",web,this::reloadPage);
         menuAction(m,url&&store.isBookmarked(t.url)?"★ Lesezeichen entfernen":"☆ Lesezeichen speichern",url,this::bookmark);
         menuAction(m,"Lesezeichen",true,()->showList(true));
@@ -205,6 +206,9 @@ public final class MainActivity extends Activity {
         menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
+        boolean mixed=web&&t.mediaCompatibility.isEnabled();
+        menuAction(m,"HTTP-Medienkompatibilität: "+(mixed?"EIN":"AUS"),
+            web&&(mixed||(t.finished&&!t.loading&&MediaCompatibility.httpsOrigin(t.url)!=null)),this::toggleMediaCompatibility);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
         menuAction(m,"Über Rocky Speed Browser",true,this::showAbout);
@@ -251,9 +255,51 @@ public final class MainActivity extends Activity {
                 addTab(true);navigate(PROJECT_URL);
             }).setPositiveButton("Schließen",null).show();
     }
+    private void applyMediaMode(Tab t){
+        if(t.web!=null)t.web.getSettings().setMixedContentMode(t.mediaCompatibility.isEnabled()
+            ?WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE:WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    }
+    private void revokeMediaMode(Tab t){
+        if(t.mediaCompatibility.disable())applyMediaMode(t);
+    }
+    private void checkMediaOrigin(Tab t,String url){
+        if(t.mediaCompatibility.revokeIfOriginChanged(url))applyMediaMode(t);
+    }
+    private void toggleMediaCompatibility(){
+        Tab t=active();if(t==null||t.web==null)return;
+        WebView w=t.web;long epoch=t.epoch;
+        if(t.mediaCompatibility.isEnabled()){
+            new AlertDialog.Builder(this).setTitle("HTTP-Medienkompatibilität ausschalten?")
+                .setMessage("Die Seite wird neu geladen, damit bereits geladene unverschlüsselte Inhalte nicht weiterverwendet werden.")
+                .setNegativeButton("Abbrechen",null).setPositiveButton("Ausschalten und neu laden",(d,i)->{
+                    if(t!=active()||!live(t,w)||t.epoch!=epoch)return;
+                    revokeMediaMode(t);refresh();w.reload();
+                }).show();
+            return;
+        }
+        String url=w.getUrl(),origin=MediaCompatibility.httpsOrigin(url);
+        if(!t.finished||t.loading||origin==null||!origin.equals(MediaCompatibility.httpsOrigin(t.url))){
+            toast("Öffne zuerst eine fertig geladene HTTPS-Seite.");return;
+        }
+        new AlertDialog.Builder(this).setTitle("HTTP-Medienkompatibilität einschalten?")
+            .setMessage("Nur dieser Tab und die aktuell angezeigte HTTPS-Herkunft:\n"+origin+
+                "\n\nAndroid WebView darf bestimmte unverschlüsselte Ressourcen zulassen. Diese können mitgelesen oder verändert werden. Nicht für Logins, Zahlungen oder vertrauliche Eingaben nutzen. Die Zertifikatsprüfung bleibt aktiv. Bei einer anderen Herkunft wird der Modus zurückgesetzt. Die tatsächliche Medienunterstützung hängt von WebView und Anbieter ab. Die Seite wird neu geladen.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Aktivieren und neu laden",(d,i)->{
+                if(t!=active()||!live(t,w)||t.epoch!=epoch||!origin.equals(MediaCompatibility.httpsOrigin(w.getUrl()))||!t.finished||t.loading)return;
+                if(t.mediaCompatibility.enable(w.getUrl())){applyMediaMode(t);refresh();w.reload();}
+            }).show();
+    }
+    private void historyPage(boolean forward){
+        Tab t=active();if(t==null||t.web==null)return;
+        if(forward?t.web.canGoForward():t.web.canGoBack()){
+            revokeMediaMode(t);
+            if(forward)t.web.goForward();else t.web.goBack();
+            refresh();
+        }
+    }
     private void reloadPage(){
         Tab t=active();if(t==null||t.web==null)return;
-        if(t.loading){cancelSource();cancelFile();t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
+        if(t.loading){cancelSource();cancelFile();revokeMediaMode(t);t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
         else t.web.reload();
     }
     private Tab active(){return selected>=0&&selected<tabs.size()?tabs.get(selected):null;}
@@ -288,6 +334,7 @@ public final class MainActivity extends Activity {
         else {if(index<selected)selected--;refresh();}
     }
     private void dispose(Tab t){
+        t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
@@ -314,7 +361,7 @@ public final class MainActivity extends Activity {
     }
     private void navigate(String url){
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
-        hideCustom();cancelSource();cancelFile();closeFind();t.epoch++;t.url=url;t.loading=true;t.finished=false;t.failed=false;t.console.clear();
+        hideCustom();cancelSource();cancelFile();closeFind();revokeMediaMode(t);t.epoch++;t.url=url;t.loading=true;t.finished=false;t.failed=false;t.console.clear();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
         address.clearFocus();address.setText(url);t.web.loadUrl(url);refresh();
@@ -330,21 +377,25 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
+                if(live(t,v)&&req.isForMainFrame())checkMediaOrigin(t,req.getUrl().toString());
                 if(BrowserPolicy.webUri(req.getUrl().toString())==null){if(req.isForMainFrame()&&t==active())toast("Externes Protokoll nicht automatisch geöffnet.");return true;}
                 return false;
             }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
-                if(!live(t,v))return;t.epoch++;t.url=url==null?"":url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;
+                if(!live(t,v))return;checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;
                 if(t==active()){cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
-                t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
+                checkMediaOrigin(t,url);t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
                 if(t.finished&&BrowserPolicy.webUri(url)!=null)store.history(url,t.title);
                 if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
             }
+            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
+                if(live(t,v)){checkMediaOrigin(t,url);if(t==active())refresh();}
+            }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
-                h.cancel();if(live(t,v)){t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
+                h.cancel();if(live(t,v)){revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest q,WebResourceError e){
                 if(live(t,v)&&q.isForMainFrame()){t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+e.getErrorCode()+").",true);}}
@@ -353,7 +404,7 @@ public final class MainActivity extends Activity {
                 if(live(t,v)&&q.isForMainFrame()&&t==active())updateStatus("HTTP "+res.getStatusCode(),true);
             }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
-                if(live(t,v)){t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
+                if(live(t,v)){t.mediaCompatibility.disable();t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
                     if(t==active()){hideCustom();cancelSource();cancelFile();}
                     detach(v);v.destroy();
                     if(t==active()){webHost.removeAllViews();showHome();refresh();updateStatus("WebView beendet. Seite bei Bedarf neu öffnen.",true);}}
@@ -437,7 +488,7 @@ public final class MainActivity extends Activity {
     }
     private void updateStatus(String msg,boolean warning){
         Tab t=active();boolean http=t!=null&&BrowserPolicy.isHttp(t.url);
-        BrowserChromeStatus info=BrowserChromeStatus.of(msg,warning,http);
+        BrowserChromeStatus info=BrowserChromeStatus.of(msg,warning,http,t!=null&&t.mediaCompatibility.isEnabled());
         status.setText(info.text);status.setTextColor(info.warning?WARN:MUTED);
         // Never hide the HTTP warning or an actual error in the clean page view.
         status.setVisibility(info.visible?View.VISIBLE:View.GONE);
@@ -572,7 +623,7 @@ public final class MainActivity extends Activity {
     private void copy(String text){((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Rocky Speed Browser",text));toast("Kopiert.");}
     private void toast(String text){if(!destroyed)Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override public void onBackPressed(){
-        if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){t.web.goBack();return;}
+        if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         if(tabs.size()>1){closeTab(selected);return;}super.onBackPressed();
     }
     @Override protected void onPause(){foreground=false;cancelSource();Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}

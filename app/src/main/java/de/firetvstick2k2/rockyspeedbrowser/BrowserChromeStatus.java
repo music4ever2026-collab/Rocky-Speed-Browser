@@ -11,8 +11,13 @@ final class BrowserChromeStatus {
     }
 
     static BrowserChromeStatus of(String message, boolean warning, boolean http) {
+        return of(message,warning,http,false);
+    }
+
+    static BrowserChromeStatus of(String message, boolean warning, boolean http, boolean compatible) {
         String text = http && !message.startsWith(HTTP) ? HTTP + " — " + message : message;
-        boolean warn = warning || http;
+        if (compatible) text = "HTTP-Medienkompatibilität EIN · unverschlüsselte Inhalte möglich" + (message.equals("HTTPS") ? "" : " — " + text);
+        boolean warn = warning || http || compatible;
         boolean routine = text.equals("Bereit") || text.equals("HTTPS") || text.equals("Lädt …");
         return new BrowserChromeStatus(text, warn, warn || !routine);
     }

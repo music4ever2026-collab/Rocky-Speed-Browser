@@ -20,6 +20,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Echtes Android-Gerät: Start, WebView verfügbar, S22/Razr/Tablet Hoch-/Querformat, Eingabeprüfung, Tabs/Scrollposition, Download/Dateiwahl, HTML5-Vollbild, langsamere Geräte, Seitensuche, DOM/Raw/Console-Ansichten. WebView-Version und Testgerät erfassen, nicht pauschal Chrome-Geschwindigkeit behaupten.
 
 ## 2. Streaming-Spezialisierung
+- [x] Opt-in HTTP-Medienkompatibilität auf dem aktuellen WebView-Tab, temporäre Herkunftszuordnung, sichtbare Warnung, Rücksetzung beim Herkunftswechsel/Navigation/SSL-Fehler. Standard strikt; TLS nie umgehen; offizieller WebView-Kompatibilitätsmodus, keine ausschließlich auf Medien oder Subresource-Hosts garantierte Filterung.
+- [ ] Mit eigenen oder frei verfügbaren zulässigen Medienquellen echten HTTPS-/HTTP-Kompatibilitätstest durchführen (AUS/EIN, Warnung auch bei ausgeblendeter Leiste, Tabwechsel, Cross-Origin-Redirect; ungültige Zertifikate bleiben abgelehnt). Keine Garantie für Drittanbieter-Streams.
 - [ ] Native Wiedergabe direkter, vom Nutzer ausgewählter MP4/HLS/DASH-/Audio-URLs mit bewährter Media3-Basis; separates Medienfenster, systemüblicher Tonfokus, Wiedergabefortsetzung, 4:3/16:9/Fit/Zoom, tatsächlich verfügbare Qualität/Codec.
 - [ ] Sichtbare Medienerkennung für die gerade geöffnete Seite mit klarer Origin-/MIME-/Typangabe, nur ausdrücklich gewählte zulässige Medien, keine geschützten Inhalte extrahieren, keine DRM-/Paywall-/Anmeldeumgehung. Legitime DRM-Wiedergabe nur soweit die offizielle WebView/der Anbieter sie unterstützt; keine erfundene Unterstützung.
 - [ ] Bild-in-Bild nur für unterstützte Medien/Android-Versionen, sicheres Fullscreen-/Back-Verhalten, Hintergrundwiedergabe auf ausdrücklichen Nutzerwunsch, Medienbenachrichtigung.
@@ -35,7 +37,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 
 ## 4. Komfort, Datenschutz, Plattformen
 - [x] About-Menü mit tatsächlicher App-Version, Projektlink, Credits und vom Nutzer ausdrücklich zur öffentlichen Veröffentlichung freigegebenem gemeinsamen Entwicklerporträt. Lokales WebP-Asset, scrollbare native Darstellung.
-- [ ] About-Ansicht auf Smartphone/Tablet in Hoch-/Querformat prüfen (Bild, Version, Scrollen, Schließen und GitHub-Link).
+- [x] #5: About-Porträt, Version 0.1.5 / Build 5, Credits und GitHub-Link sichtbar auf Smartphone per Nutzer-Screenshot bestätigt.
+- [ ] About auf Tablet/Querformat prüfen (Scrollen, Schließen und GitHub-Link-Aktion).
 - [ ] Tab-Wiederherstellung mit klarer Einstellung, zuletzt geschlossene Tabs, optional Session-Restore ohne Hintergrund-Prefetch. Grenzen für aktive Tabs transparent und konfigurierbar nach Speicherprofil.
 - [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, Startseite, per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.

@@ -31,4 +31,13 @@ public class BrowserChromeStatusTest {
         BrowserChromeStatus status = BrowserChromeStatus.of("Quelltext wird separat abgerufen …",false,false);
         assertFalse(status.warning); assertTrue(status.visible);
     }
+    @Test public void compatibilityNoticeStaysVisibleEvenOnOrdinaryHttps() {
+        BrowserChromeStatus info=BrowserChromeStatus.of("HTTPS",false,false,true);
+        assertTrue(info.visible);assertTrue(info.warning);
+        assertTrue(info.text.contains("HTTP-Medienkompatibilität EIN"));
+        assertTrue(info.text.contains("unverschlüsselte Inhalte möglich"));
+        BrowserChromeStatus error=BrowserChromeStatus.of("Zertifikatfehler: Verbindung blockiert.",true,false,true);
+        assertTrue(error.warning);assertTrue(error.visible);assertTrue(error.text.contains("Zertifikatfehler"));
+        assertFalse(BrowserChromeStatus.of("HTTPS",false,false,false).visible);
+    }
 }
