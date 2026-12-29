@@ -30,6 +30,15 @@
   var raws = /^(script|style|xmp|iframe|noembed|noframes|plaintext)$/i;
   function isHtml(n) { return n.namespaceURI === 'http://www.w3.org/1999/xhtml'; }
   function tag(n) { return isHtml(n) ? n.localName : n.nodeName; }
+  function sensitiveControl(n,name) {
+    if (!isHtml(n) || !/^(input|textarea)$/i.test(name)) return false;
+    for (var i=0;i<n.attributes.length;i++) {
+      var a=n.attributes[i], key=a.name.toLowerCase();
+      if (key==='type' && a.value.toLowerCase()==='password') return true;
+      if (key==='autocomplete' && /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:$|\s)/i.test(a.value)) return true;
+    }
+    return false;
+  }
   var stack = [{node:root,entered:false,next:null,raw:false}];
   while (stack.length && !stopped) {
     if (stack.length > 512) { stopped=true; break; }
@@ -38,16 +47,17 @@
       if (++visited > 50000) { stopped=true; break; }
       frame.entered = true;
       if (n.nodeType === 1) {
-        var name = tag(n);
+        var name = tag(n), sensitive = sensitiveControl(n,name);
         append('<'); append(name);
         for (var a = 0; a < n.attributes.length && !stopped; a++) {
           var attr = n.attributes[a];
-          append(' '); append(attr.name); append('="'); escaped(attr.value,true,false); append('"');
+          append(' '); append(attr.name); append('="'); escaped(sensitive && attr.name.toLowerCase()==='value'?'[redacted]':attr.value,true,false); append('"');
         }
         append('>');
         if (isHtml(n) && voids.test(name)) { stack.pop(); continue; }
         frame.raw = isHtml(n) && raws.test(name);
-        frame.next = (isHtml(n) && name === 'template' && n.content) ? n.content.firstChild : n.firstChild;
+        if (sensitive && name.toLowerCase()==='textarea') { append('[redacted]'); frame.next=null; }
+        else frame.next = (isHtml(n) && name === 'template' && n.content) ? n.content.firstChild : n.firstChild;
       } else {
         if (n.nodeType === 3 || n.nodeType === 4) escaped(n.nodeValue,false,frame.raw);
         else if (n.nodeType === 8) { append('<!--'); escaped(n.nodeValue,false,true); append('-->'); }

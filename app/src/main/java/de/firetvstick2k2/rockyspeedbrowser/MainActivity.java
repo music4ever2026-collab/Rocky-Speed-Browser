@@ -74,7 +74,7 @@ public final class MainActivity extends Activity {
         WebView web;
         String url="",title="Neuer Tab";
         long epoch;
-        boolean desktop,loading,finished,failed,pendingRestore;
+        boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
         final MediaCompatibility mediaCompatibility=new MediaCompatibility();
@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
         // A single, weighted address row: four fixed 48dp touch targets, the rest for the URL.
         compactRow=line(false);compactRow.setGravity(Gravity.CENTER_VERTICAL);
         addCompact(compactRow,compactButton("⌂","Startseite",this::home));
-        address=new EditText(this);address.setTextColor(TEXT);address.setHintTextColor(MUTED);address.setTextSize(15);
+        address=new EditText(this);address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);address.setTextColor(TEXT);address.setHintTextColor(MUTED);address.setTextSize(15);
         address.setHint("Adresse oder Suche");address.setSingleLine(true);address.setSelectAllOnFocus(true);
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setPadding(dp(9),0,dp(9),0);address.setBackground(box(PANEL,BLUE));
@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
         compactRow.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
         chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
         findBar=line(false);findBar.setGravity(Gravity.CENTER_VERTICAL);findBar.setPadding(0,dp(4),0,0);
-        findText=new EditText(this);findText.setSingleLine(true);findText.setTextSize(14);findText.setTextColor(TEXT);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
+        findText=new EditText(this);findText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);findText.setSingleLine(true);findText.setTextSize(14);findText.setTextColor(TEXT);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
         findText.setInputType(InputType.TYPE_CLASS_TEXT);findText.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         findBar.addView(findText,new LinearLayout.LayoutParams(0,dp(48),1));
         findText.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){runFind();return true;}return false;});
@@ -222,17 +222,10 @@ public final class MainActivity extends Activity {
         menuAction(m,web&&(t.loading||t.reconnect.pending())?"Stopp":"Neu laden",web,this::reloadPage);
         menuAction(m,url&&store.isBookmarked(t.url)?"★ Lesezeichen entfernen":"☆ Lesezeichen speichern",url,this::bookmark);
         menuAction(m,"Lesezeichen",true,()->showList(true));
-        menuAction(m,"Startseite festlegen",true,this::homeSettings);
-        menuAction(m,"Letzte Tabs merken: "+(sessionStore.restoreEnabled()?"EIN":"AUS"),true,this::sessionSettings);
         menuAction(m,"Verlauf",true,()->showList(false));
         menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
-        boolean mixed=web&&t.mediaCompatibility.isEnabled();
-        menuAction(m,"HTTP-Medienkompatibilität: "+(mixed?"EIN":"AUS"),
-            web&&(mixed||(t.finished&&!t.loading&&MediaCompatibility.httpsOrigin(t.url)!=null)),this::toggleMediaCompatibility);
-        menuAction(m,"Autom. Wiederverbinden: "+(web&&t.reconnect.enabled()?"EIN":"AUS"),
-            web,this::toggleReconnect);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
         menuAction(m,"Einstellungen",true,this::showSettings);
@@ -258,7 +251,7 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Abbrechen",null).show();
     }
     private void enterHomeAddress(String saved){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("https://example.org");
+        EditText input=new EditText(this);input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);input.setSingleLine(true);input.setHint("https://example.org");
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);input.setText(saved);
         LinearLayout wrap=line(true);wrap.setPadding(dp(16),dp(8),dp(16),0);wrap.addView(input,new LinearLayout.LayoutParams(-1,-2));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Eigene Startseite").setView(wrap)
@@ -279,6 +272,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void showSettings(){
+        Tab t=active();boolean web=t!=null&&t.web!=null;
         String[] entries={
             "Startseite festlegen",
             "Letzte Tabs merken: "+(sessionStore.restoreEnabled()?"EIN":"AUS"),
@@ -287,7 +281,10 @@ public final class MainActivity extends Activity {
             "Verlauf löschen",
             "Cookies löschen",
             "Webseitenspeicher löschen",
-            "Cache löschen"
+            "Cache löschen",
+            "Passwortmanager (System): "+(privacy.systemAutofill()?"EIN":"AUS"),
+            "HTTP-Medienkompatibilität (Tab): "+(web&&t.mediaCompatibility.isEnabled()?"EIN":"AUS"),
+            "Autom. Wiederverbinden (Tab): "+(web&&t.reconnect.enabled()?"EIN":"AUS")
         };
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
             .setItems(entries,(d,i)->{
@@ -300,8 +297,54 @@ public final class MainActivity extends Activity {
                     case 5:confirmClearCookies();break;
                     case 6:confirmClearWebStorage();break;
                     case 7:confirmClearCache();break;
+                    case 8:showAutofillSettings();break;
+                    case 9:toggleMediaCompatibility();break;
+                    case 10:toggleReconnect();break;
                 }
             }).setNegativeButton("Schließen",null).show();
+    }
+    private void showAutofillSettings(){
+        android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
+        boolean supported=manager!=null&&manager.isAutofillSupported();
+        boolean available=supported&&manager.isEnabled();
+        boolean enabled=privacy.systemAutofill();
+        String state=!supported?"Android-Autofill auf diesem Gerät nicht verfügbar.":available?"Android-Autofill-Dienst aktiv.":"Aktuell kein Android-Autofill-Dienst aktiv.";
+        new AlertDialog.Builder(this).setTitle("Passwortmanager / Autofill")
+            .setMessage(state+"\n\nRocky Speed Browser nutzt den von dir in Android gewählten Dienst für normale HTTPS-Formulare (z. B. Google Passwortmanager). Der Dienst entscheidet, ob er Zugangsdaten anbietet oder speichert. Keine eigene Passwortdatenbank, kein Passwortimport. Unsichere HTTP-Seiten und Seiten mit aktivierter Medienkompatibilität sind ausgeschlossen.\n\nSuche in den Android-Einstellungen nach „Automatisch ausfüllen“ bzw. „Passwörter, Passkeys und Konten“ und wähle den gewünschten Dienst.")
+            .setNeutralButton("Android-Einstellungen",(d,i)->{
+                try{startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}
+                catch(Exception e){toast("Bitte Android-Einstellungen manuell öffnen.");}
+            })
+            .setNegativeButton("Schließen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
+                privacy.setSystemAutofill(!enabled);
+                if(enabled)cancelSystemAutofill();
+                syncAutofill();toast(enabled?"System-Autofill AUS":"System-Autofill EIN");
+            }).show();
+    }
+    private void cancelSystemAutofill(){
+        android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
+        if(manager!=null)try{manager.cancel();}catch(RuntimeException ignored){}
+    }
+    private void suspendAutofill(Tab t,boolean cancel){
+        if(t!=null&&t.web!=null){
+            boolean wasAllowed=t.web.getImportantForAutofill()==View.IMPORTANT_FOR_AUTOFILL_YES;
+            t.web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            if(cancel&&wasAllowed)cancelSystemAutofill();
+        }
+    }
+    private void prepareAutofillForNavigation(Tab t,boolean cancel){
+        if(t==null)return;t.autofillNavPending=true;suspendAutofill(t,cancel);
+    }
+    private void syncAutofill(){
+        if(destroyed)return;
+        for(Tab t:tabs){
+            if(t.web==null)continue;
+            boolean ready=t.finished&&!t.loading&&!t.failed&&!t.autofillNavPending&&customView==null&&!clearingData&&!t.reconnect.pending();
+            boolean allow=AutofillPolicy.allow(privacy.systemAutofill(),t==active(),ready,
+                t.mediaCompatibility.isEnabled(),t.autofillBlocked,t.url,t.web.getUrl());
+            int mode=allow?View.IMPORTANT_FOR_AUTOFILL_YES:View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS;
+            if(t.web.getImportantForAutofill()!=mode)t.web.setImportantForAutofill(mode);
+        }
     }
     private void historySettings(){
         boolean enabled=privacy.recordHistory();
@@ -458,7 +501,7 @@ public final class MainActivity extends Activity {
         cancelReconnect(t);t.reconnect.block();
     }
     private void toggleReconnect(){
-        Tab t=active();if(t==null||t.web==null)return;
+        Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
         if(t.reconnect.enabled()){
             cancelReconnect(t);t.reconnect.setEnabled(false);refresh();toast("Automatisches Wiederverbinden AUS");return;
         }
@@ -484,7 +527,7 @@ public final class MainActivity extends Activity {
                 !ReconnectPolicy.samePage(page,w.getUrl())){t.reconnect.cancel();if(t==active())refresh();return;}
             if(!t.reconnect.consume()){refresh();return;}
             hideCustom();cancelSource();cancelFile();closeFind();
-            t.loading=true;t.finished=false;t.failed=false;t.epoch++;t.console.clear();refresh();
+            prepareAutofillForNavigation(t,true);t.loading=true;t.finished=false;t.failed=false;t.epoch++;t.console.clear();refresh();
             // The same top-level GET only. Never fetch the failing resource directly,
             // replay POST data, inspect alternative sources, or change WebView security.
             w.loadUrl(page);
@@ -492,6 +535,7 @@ public final class MainActivity extends Activity {
         root.postDelayed(t.reconnectTask,delay);refresh();
     }
     private void applyMediaMode(Tab t){
+        prepareAutofillForNavigation(t,true);
         if(t.web!=null)t.web.getSettings().setMixedContentMode(t.mediaCompatibility.isEnabled()
             ?WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE:WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     }
@@ -502,7 +546,7 @@ public final class MainActivity extends Activity {
         if(t.mediaCompatibility.revokeIfOriginChanged(url))applyMediaMode(t);
     }
     private void toggleMediaCompatibility(){
-        Tab t=active();if(t==null||t.web==null)return;
+        Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine HTTPS-Webseite.");return;}
         WebView w=t.web;long epoch=t.epoch;
         if(t.mediaCompatibility.isEnabled()){
             new AlertDialog.Builder(this).setTitle("HTTP-Medienkompatibilität ausschalten?")
@@ -528,7 +572,7 @@ public final class MainActivity extends Activity {
     private void historyPage(boolean forward){
         Tab t=active();if(t==null||t.web==null)return;
         if(forward?t.web.canGoForward():t.web.canGoBack()){
-            resetReconnect(t);revokeMediaMode(t);
+            resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);
             if(forward)t.web.goForward();else t.web.goBack();
             refresh();
         }
@@ -537,7 +581,7 @@ public final class MainActivity extends Activity {
         Tab t=active();if(t==null||t.web==null)return;
         if(t.reconnect.pending()){cancelReconnect(t);refresh();return;}
         if(t.loading){cancelSource();cancelFile();cancelReconnect(t);revokeMediaMode(t);t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
-        else {resetReconnect(t);t.web.reload();}
+        else {resetReconnect(t);prepareAutofillForNavigation(t,true);t.web.reload();}
     }
     private Tab active(){return selected>=0&&selected<tabs.size()?tabs.get(selected):null;}
     private boolean live(Tab t, WebView w){return !destroyed&&tabs.contains(t)&&t.web==w;}
@@ -555,7 +599,7 @@ public final class MainActivity extends Activity {
     private void switchTab(int index,boolean loadPending){
         if(index<0||index>=tabs.size())return;
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
-        Tab old=active();cancelReconnect(old);if(old!=null&&old.web!=null)old.web.onPause();
+        Tab old=active();cancelReconnect(old);suspendAutofill(old,true);if(old!=null&&old.web!=null)old.web.onPause();
         webHost.removeAllViews();selected=index;
         Tab t=active();
         if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));t.web.onResume();}
@@ -573,7 +617,7 @@ public final class MainActivity extends Activity {
         else {if(index<selected)selected--;refresh();saveSession();}
     }
     private void dispose(Tab t){
-        cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
+        suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
@@ -603,13 +647,13 @@ public final class MainActivity extends Activity {
     private void navigate(String url){
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
-        hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
+        hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
         address.clearFocus();address.setText(url);t.web.loadUrl(url);refresh();
     }
     @SuppressWarnings("deprecation") private WebView createWeb(Tab t){
-        WebView w=new WebView(this);w.setBackgroundColor(Color.BLACK);
+        WebView w=new WebView(this);w.setBackgroundColor(Color.BLACK);w.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSafeBrowsingEnabled(true);
@@ -622,15 +666,16 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
                 if(live(t,v)&&req.isForMainFrame()){cancelReconnect(t);checkMediaOrigin(t,req.getUrl().toString());}
                 if(BrowserPolicy.webUri(req.getUrl().toString())==null){if(req.isForMainFrame()&&t==active())toast("Externes Protokoll nicht automatisch geöffnet.");return true;}
+                if(live(t,v)&&req.isForMainFrame()&&!ReconnectPolicy.samePage(t.url,req.getUrl().toString()))prepareAutofillForNavigation(t,false);
                 return false;
             }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
-                if(!live(t,v))return;cancelReconnect(t);checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.title=t.url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;saveSession();
+                if(!live(t,v))return;prepareAutofillForNavigation(t,false);t.autofillBlocked=false;cancelReconnect(t);checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.title=t.url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;saveSession();
                 if(t==active()){cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
-                checkMediaOrigin(t,url);t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
+                checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
                 if(t.finished&&BrowserPolicy.webUri(url)!=null)store.history(url,t.title);
                 saveSession();
                 if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
@@ -643,24 +688,24 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
-                h.cancel();if(live(t,v)){blockReconnect(t);revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
+                h.cancel();if(live(t,v)){t.autofillBlocked=true;suspendAutofill(t,true);blockReconnect(t);revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest q,WebResourceError e){
                 if(!live(t,v))return;
                 int error=e.getErrorCode();
                 if(error==ERROR_FAILED_SSL_HANDSHAKE||error==ERROR_AUTHENTICATION||error==ERROR_PROXY_AUTHENTICATION||error==ERROR_UNSAFE_RESOURCE){
-                    blockReconnect(t);if(t==active())refresh();
+                    t.autofillBlocked=true;suspendAutofill(t,true);blockReconnect(t);if(t==active())refresh();
                 }
-                if(q.isForMainFrame()){t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+error+").",true);}}
+                if(q.isForMainFrame()){t.autofillBlocked=true;suspendAutofill(t,true);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+error+").",true);}}
                 scheduleReconnect(t,v,q,error);
             }
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest q,WebResourceResponse res){
                 if(!live(t,v))return;int code=res.getStatusCode();
                 if(ReconnectPolicy.accessError(code)||(q.isForMainFrame()&&code>=400&&code<500)){blockReconnect(t);if(t==active())refresh();}
-                if(q.isForMainFrame()&&t==active())updateStatus("HTTP "+code,true);
+                if(q.isForMainFrame()){t.autofillBlocked=true;suspendAutofill(t,true);if(t==active())updateStatus("HTTP "+code,true);}
             }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
-                if(live(t,v)){cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
+                if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
                     if(t==active()){hideCustom();cancelSource();cancelFile();}
                     detach(v);v.destroy();
                     if(t==active()){webHost.removeAllViews();showHome();refresh();updateStatus("WebView beendet. Seite bei Bedarf neu öffnen.",true);}}
@@ -682,7 +727,7 @@ public final class MainActivity extends Activity {
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
             @Override public void onShowCustomView(View view,CustomViewCallback cb){
                 if(t!=active()||customView!=null||destroyed){cb.onCustomViewHidden();return;}
-                customView=view;customCallback=cb;detach(view);
+                suspendAutofill(t,true);customView=view;customCallback=cb;detach(view);
                 oldSystemUi=getWindow().getDecorView().getSystemUiVisibility();
                 int flags=getWindow().getAttributes().flags;oldFullscreen=(flags&WindowManager.LayoutParams.FLAG_FULLSCREEN)!=0;oldKeepScreen=(flags&WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0;
                 root.addView(view,new FrameLayout.LayoutParams(-1,-1));view.setBackgroundColor(Color.BLACK);
@@ -724,7 +769,7 @@ public final class MainActivity extends Activity {
         if(!oldFullscreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if(!oldKeepScreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(oldSystemUi);root.requestApplyInsets();
-        if(cb!=null)cb.onCustomViewHidden();
+        if(cb!=null)cb.onCustomViewHidden();syncAutofill();
     }
     private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -741,7 +786,7 @@ public final class MainActivity extends Activity {
         Tab t=active();if(t==null)return;
         progress.setVisibility(t.loading?View.VISIBLE:View.GONE);progress.setProgress(t.progress);
         String msg=t.failed?"Seite nicht vollständig geladen":t.loading?"Lädt …":BrowserPolicy.webUri(t.url)==null?"Bereit":BrowserPolicy.isHttp(t.url)?"HTTP · unverschlüsselt":"HTTPS";
-        updateStatus(msg,t.failed||BrowserPolicy.isHttp(t.url));refreshTabs();
+        updateStatus(msg,t.failed||BrowserPolicy.isHttp(t.url));refreshTabs();syncAutofill();
     }
     private void updateStatus(String msg,boolean warning){
         Tab t=active();boolean http=t!=null&&BrowserPolicy.isHttp(t.url);
@@ -787,7 +832,7 @@ public final class MainActivity extends Activity {
         startActivity(Intent.createChooser(send,"Adresse teilen"));
     }
     private void toggleDesktop(){
-        Tab t=active();if(t==null||t.web==null)return;t.desktop=!t.desktop;resetReconnect(t);
+        Tab t=active();if(t==null||t.web==null)return;t.desktop=!t.desktop;resetReconnect(t);prepareAutofillForNavigation(t,true);
         WebSettings s=t.web.getSettings();String original=WebSettings.getDefaultUserAgent(this);
         // Use the existing engine version; do not advertise a made-up modern Chrome version.
         String desktop=original.replaceAll("\\([^)]*Android[^)]*\\)","(X11; Linux x86_64)").replace(" Mobile","").replace("; wv","");
@@ -824,7 +869,7 @@ public final class MainActivity extends Activity {
                 JSONObject o=new JSONObject((String)outer);String html=o.getString("html");
                 if(html.length()>BrowserPolicy.MAX_SOURCE_BYTES)throw new IllegalArgumentException();
                 boolean cut=o.getBoolean("truncated");if(!html.isEmpty()&&Character.isHighSurrogate(html.charAt(html.length()-1))){html=html.substring(0,html.length()-1);cut=true;}
-                showText("Aktuelles DOM",html,"Live-DOM, nicht ursprüngliche Serverantwort",cut);
+                showText("Aktuelles DOM",html,"Live-DOM, nicht ursprüngliche Serverantwort · sensible Formularfeldwerte ausgeblendet",cut);
             }catch(Exception e){toast("DOM konnte nicht gelesen werden.");}
         });
     }
@@ -846,7 +891,7 @@ public final class MainActivity extends Activity {
         // Native TextViews only; the captured HTML is never executed or loaded into another WebView.
         LinearLayout body=line(true);body.setPadding(dp(10),dp(6),dp(10),dp(6));
         TextView meta=label(detail+(truncated?" · gekürzter Auszug":""),13,MUTED);body.addView(meta);
-        EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(14);search.setHint("Im Inhalt suchen");body.addView(search);
+        EditText search=new EditText(this);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setSingleLine(true);search.setTextSize(14);search.setHint("Im Inhalt suchen");body.addView(search);
         TextView counter=label("",12,BLUE);body.addView(counter);
         ScrollView scroll=new ScrollView(this);TextView code=label("",12,TEXT);code.setTypeface(Typeface.MONOSPACE);code.setTextIsSelectable(true);
         code.setPadding(dp(5),dp(5),dp(5),dp(5));scroll.addView(code,new ScrollView.LayoutParams(-1,-2));
@@ -885,7 +930,7 @@ public final class MainActivity extends Activity {
         saveSession();super.onBackPressed();
     }
     @Override protected void onPause(){saveSession();foreground=false;cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}
-    @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();}
+    @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
         saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();

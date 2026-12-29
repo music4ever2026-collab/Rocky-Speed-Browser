@@ -72,4 +72,13 @@ public class BrowserPrivacySettingsTest {
         assertFalse(lists.data.containsKey("history"));assertEquals("old bookmarks",lists.data.get("bookmarks"));
         assertTrue(settings.recordHistory());assertFalse(settings.acceptCookies());
     }
+    @Test public void systemAutofillPreferencePersistsIndependentlyAndFailsClosed(){
+        Preferences p=new Preferences();BrowserPrivacySettings settings=new BrowserPrivacySettings(p.prefs);
+        assertTrue(settings.systemAutofill());
+        settings.setSystemAutofill(false);
+        BrowserPrivacySettings reopened=new BrowserPrivacySettings(p.prefs);
+        assertFalse(reopened.systemAutofill());assertTrue(reopened.acceptCookies());assertTrue(reopened.recordHistory());
+        p.data.put("system_autofill","invalid");assertFalse(reopened.systemAutofill());
+        reopened.setSystemAutofill(true);assertTrue(settings.systemAutofill());
+    }
 }

@@ -25,4 +25,12 @@ r=run(element("html"),true);assert.equal(r.html,"");assert.equal(r.truncated,fal
 r=run(element("html",{},[text("a".repeat(600000))]));assert.equal(r.html.length,524288);assert.equal(r.truncated,true);
 let deep=element("b");for(let i=0;i<600;i++)deep=element("div",{},[deep]);r=run(deep);assert.equal(r.truncated,true);assert.ok(r.html.length<524288);
 r=run(element("html",{},Array.from({length:51000},()=>text(""))));assert.equal(r.truncated,true);
-console.log("7 DOM snapshot mock cases: exact escaped HTML, raw elements, template/frame and bounded size/depth/node count");
+const pw=element("input",{value:"unused",type:"password"});
+Object.defineProperty(pw.attributes[0],"value",{get(){throw new Error("sensitive value was read");}});
+Object.defineProperty(pw,"value",{get(){throw new Error("live form value was read");}});
+r=run(element("html",{},[pw]));
+assert.equal(r.html,'<html><input value="[redacted]" type="password"></html>');
+r=run(element("html",{},[element("input",{autocomplete:"section-login username",value:"private-user"}),element("input",{autocomplete:"new-password",value:"fake-secret"}),element("textarea",{autocomplete:"ONE-TIME-CODE"},[text("123456")])]));
+assert.equal(r.html,'<html><input autocomplete="section-login username" value="[redacted]"><input autocomplete="new-password" value="[redacted]"><textarea autocomplete="ONE-TIME-CODE">[redacted]</textarea></html>');
+assert.equal(r.truncated,false);
+console.log("9 DOM snapshot mock cases: escaped HTML, raw elements, template/frame, bounds, and explicitly sensitive form values redacted");
