@@ -39,8 +39,9 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] About-Menü mit tatsächlicher App-Version, Projektlink, Credits und vom Nutzer ausdrücklich zur öffentlichen Veröffentlichung freigegebenem gemeinsamen Entwicklerporträt. Lokales WebP-Asset, scrollbare native Darstellung.
 - [x] #5: About-Porträt, Version 0.1.5 / Build 5, Credits und GitHub-Link sichtbar auf Smartphone per Nutzer-Screenshot bestätigt.
 - [ ] About auf Tablet/Querformat prüfen (Scrollen, Schließen und GitHub-Link-Aktion).
-- [ ] Tab-Wiederherstellung mit klarer Einstellung, zuletzt geschlossene Tabs, optional Session-Restore ohne Hintergrund-Prefetch. Grenzen für aktive Tabs transparent und konfigurierbar nach Speicherprofil.
-- [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, Startseite, per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
+- [x] Frei wählbare Startseite und lokale Tab-Wiederherstellung, abschaltbar (Standard EIN nach Nutzerwunsch); bis sechs URLs/Titel/Reihenfolge/aktive Position, inaktive Tabs erst bei Auswahl laden.
+- [ ] Gerätetest: konfigurierte Startseite, Neustart mit mehreren Tabs und aktiver Position, kein Hintergrund-Prefetch, AUS löscht Session, externe Links, letzte Tabs explizit schließen. Zuletzt geschlossene Tabs und konfigurierbare Speicherprofile später.
+- [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, weitere per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
 - [ ] Browserdaten gezielt löschen mit Bestätigung von Umfang; keine globale TLS-/Zertifikatsabschaltung, keine heimliche Datenübermittlung. Erweiterbares Berechtigungsmodell für Streaming, begrenzte site-specific Optionen.
 - [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, Feinschliff der kompakten Toolbar nach Gerätetest. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.

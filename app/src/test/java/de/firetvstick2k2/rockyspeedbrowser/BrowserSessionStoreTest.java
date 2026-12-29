@@ -1,0 +1,77 @@
+package de.firetvstick2k2.rockyspeedbrowser;
+
+import android.content.SharedPreferences;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+/** Exercises actual session-store code with an in-memory implementation of the Android interface. */
+public class BrowserSessionStoreTest {
+    private static final class Preferences {
+        final Map<String,Object> data=new HashMap<>();
+        int writes;
+        SharedPreferences prefs=(SharedPreferences)Proxy.newProxyInstance(
+            SharedPreferences.class.getClassLoader(),new Class<?>[]{SharedPreferences.class},(p,m,a)->{
+                switch(m.getName()){
+                    case "getString":return cast(a,String.class);
+                    case "getBoolean":return cast(a,Boolean.class);
+                    case "getInt":return cast(a,Integer.class);
+                    case "edit":return editor();
+                    default:throw new AssertionError(m.getName());
+                }
+            });
+        Object cast(Object[] a,Class<?> type){
+            return data.containsKey(a[0])?type.cast(data.get(a[0])):a[1];
+        }
+        SharedPreferences.Editor editor(){
+            final Map<String,Object> pending=new HashMap<>();
+            return (SharedPreferences.Editor)Proxy.newProxyInstance(
+                SharedPreferences.Editor.class.getClassLoader(),new Class<?>[]{SharedPreferences.Editor.class},(p,m,a)->{
+                    switch(m.getName()){
+                        case "putString":case "putBoolean":case "putInt":pending.put((String)a[0],a[1]);return p;
+                        case "remove":pending.put((String)a[0],null);return p;
+                        case "apply":
+                            for(Map.Entry<String,Object> e:pending.entrySet()){
+                                if(e.getValue()==null)data.remove(e.getKey());else data.put(e.getKey(),e.getValue());
+                            }
+                            writes++;return null;
+                        default:throw new AssertionError(m.getName());
+                    }
+                });
+        }
+    }
+    private BrowserSession sample(){
+        return new BrowserSession(Arrays.asList(new BrowserSession.Page("https://example.org/a","A"),new BrowserSession.Page("",""),new BrowserSession.Page("http://example.org/b","B")),2);
+    }
+    @Test public void actualStoreRoundTripsAfterNewInstanceAndSkipsUnchangedWrites(){
+        Preferences p=new Preferences();
+        BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        assertTrue(store.restoreEnabled());assertTrue(store.read().pages.isEmpty());
+        BrowserSession s=sample();store.save(s);assertEquals(1,p.writes);
+        store.save(sample());assertEquals(1,p.writes);
+        BrowserSessionStore restarted=new BrowserSessionStore(p.prefs);
+        assertEquals(s,restarted.read());restarted.save(s);assertEquals(1,p.writes);
+    }
+    @Test public void disablingClearsOnlySessionAndPreventsFutureWrites(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        store.setHomeUrl("https://example.org/home");store.save(sample());store.setRestoreEnabled(false);
+        assertFalse(store.restoreEnabled());assertTrue(store.read().pages.isEmpty());
+        assertFalse(p.data.containsKey("count"));assertFalse(p.data.containsKey("url0"));
+        int writes=p.writes;store.save(sample());assertEquals(writes,p.writes);
+        BrowserSessionStore restarted=new BrowserSessionStore(p.prefs);
+        assertFalse(restarted.restoreEnabled());assertEquals("https://example.org/home",restarted.homeUrl());
+        restarted.setRestoreEnabled(true);restarted.save(sample());assertEquals(sample(),new BrowserSessionStore(p.prefs).read());
+    }
+    @Test public void corruptPreferencesAreBoundedAndDoNotLaunchInvalidUrls(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        p.data.put("count",1000);assertTrue(store.read().pages.isEmpty());
+        p.data.put("count",2);p.data.put("url0","javascript:alert(1)");p.data.put("url1","https://example.org");p.data.put("selected",5);
+        BrowserSession s=store.read();assertEquals(2,s.pages.size());assertEquals("",s.pages.get(0).url);assertEquals(1,s.selected);
+        p.data.put("count","wrong type");assertTrue(store.read().pages.isEmpty());
+        p.data.put("home","file:///tmp/x");assertEquals("",store.homeUrl());
+        p.data.put("restore","wrong type");assertFalse(store.restoreEnabled());
+    }
+}

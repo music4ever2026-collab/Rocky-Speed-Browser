@@ -1,0 +1,54 @@
+package de.firetvstick2k2.rockyspeedbrowser;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.List;
+
+/** App-private preference data; all values are revalidated when read. */
+final class BrowserSessionStore {
+    private final SharedPreferences prefs;
+    private BrowserSession last;
+    BrowserSessionStore(Context c) {
+        this(c.getSharedPreferences("rocky-browser-session",Context.MODE_PRIVATE));
+    }
+    BrowserSessionStore(SharedPreferences preferences){prefs=preferences;}
+    boolean restoreEnabled(){
+        try{return prefs.getBoolean("restore",true);}catch(ClassCastException e){return false;}
+    }
+    String homeUrl(){
+        try{String u=prefs.getString("home","");return BrowserPolicy.webUri(u)!=null?u:"";}
+        catch(ClassCastException e){return "";}
+    }
+    void setHomeUrl(String url){
+        prefs.edit().putString("home",BrowserPolicy.webUri(url)!=null?url:"").apply();
+    }
+    void setRestoreEnabled(boolean enabled){
+        SharedPreferences.Editor e=prefs.edit().putBoolean("restore",enabled);
+        if(!enabled){removeSession(e);last=null;}e.apply();
+    }
+    private void removeSession(SharedPreferences.Editor editor){
+        editor.remove("count").remove("selected");
+        for(int i=0;i<BrowserPolicy.MAX_TABS;i++)editor.remove("url"+i).remove("title"+i);
+    }
+    BrowserSession read(){
+        List<BrowserSession.Page> pages=new ArrayList<>();
+        if(!restoreEnabled())return new BrowserSession(pages,-1);
+        try{
+            int count=prefs.getInt("count",0);
+            if(count<1||count>BrowserPolicy.MAX_TABS)return new BrowserSession(pages,-1);
+            for(int i=0;i<count;i++)pages.add(new BrowserSession.Page(prefs.getString("url"+i,""),prefs.getString("title"+i,"")));
+            BrowserSession s=new BrowserSession(pages,prefs.getInt("selected",0));last=s;return s;
+        }catch(ClassCastException e){return new BrowserSession(new ArrayList<>(),-1);}
+    }
+    void save(BrowserSession snapshot){
+        if(!restoreEnabled()||snapshot.equals(last))return;
+        SharedPreferences.Editor e=prefs.edit();removeSession(e);
+        e.putInt("count",snapshot.pages.size()).putInt("selected",snapshot.selected);
+        for(int i=0;i<snapshot.pages.size();i++){
+            BrowserSession.Page p=snapshot.pages.get(i);
+            e.putString("url"+i,p.url).putString("title"+i,p.title);
+        }
+        e.apply();last=snapshot;
+    }
+}

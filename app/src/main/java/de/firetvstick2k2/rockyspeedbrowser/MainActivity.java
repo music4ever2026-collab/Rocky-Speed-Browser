@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private Button tabCount,restoreToolbar;
     private BrowserStore store;
+    private BrowserSessionStore sessionStore;
     private String domScript="";
     private View customView;
     private WebChromeClient.CustomViewCallback customCallback;
@@ -69,7 +70,7 @@ public final class MainActivity extends Activity {
         WebView web;
         String url="",title="Neuer Tab";
         long epoch;
-        boolean desktop,loading,finished,failed;
+        boolean desktop,loading,finished,failed,pendingRestore;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
         final MediaCompatibility mediaCompatibility=new MediaCompatibility();
@@ -80,20 +81,31 @@ public final class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         // Built-in local Developer Tools need no system developer/debug flag.
         WebView.setWebContentsDebuggingEnabled(false);
-        store=new BrowserStore(this);
+        store=new BrowserStore(this);sessionStore=new BrowserSessionStore(this);
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
         }catch(Exception ignored){}
         createUi();
-        addTab(false);
-        openIncoming(getIntent());
+        Intent launch=getIntent();boolean external=state==null&&launch!=null&&Intent.ACTION_VIEW.equals(launch.getAction())&&BrowserPolicy.webUri(launch.getDataString())!=null;
+        BrowserSession previous=sessionStore.read();
+        if(!previous.pages.isEmpty()){
+            for(BrowserSession.Page saved:previous.pages){
+                Tab tab=new Tab();tab.url=saved.url;tab.title=saved.title;tab.pendingRestore=!saved.url.isEmpty();tabs.add(tab);
+            }
+            switchTab(previous.selected,!external);
+        }else{
+            addTab(false);
+            if(!external&&!sessionStore.homeUrl().isEmpty())navigate(sessionStore.homeUrl());
+        }
+        if(external)openIncoming(launch);
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openIncoming(intent);}
     private void openIncoming(Intent intent) {
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
         String url=intent.getDataString();if(BrowserPolicy.webUri(url)==null)return;
-        if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht.");return;}addTab(true);}
+        if(active()!=null&&active().pendingRestore&&url.equals(active().url)){switchTab(selected);return;}
+        if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht.");if(active().pendingRestore)switchTab(selected);return;}addTab(true);}
         navigate(url);
     }
     private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
@@ -202,6 +214,8 @@ public final class MainActivity extends Activity {
         menuAction(m,web&&t.loading?"Stopp":"Neu laden",web,this::reloadPage);
         menuAction(m,url&&store.isBookmarked(t.url)?"★ Lesezeichen entfernen":"☆ Lesezeichen speichern",url,this::bookmark);
         menuAction(m,"Lesezeichen",true,()->showList(true));
+        menuAction(m,"Startseite festlegen",true,this::homeSettings);
+        menuAction(m,"Letzte Tabs merken: "+(sessionStore.restoreEnabled()?"EIN":"AUS"),true,this::sessionSettings);
         menuAction(m,"Verlauf",true,()->showList(false));
         menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
@@ -213,6 +227,45 @@ public final class MainActivity extends Activity {
         menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
         menuAction(m,"Über Rocky Speed Browser",true,this::showAbout);
         m.show();
+    }
+    private void saveSession(){
+        if(sessionStore==null||destroyed||active()==null)return;
+        List<BrowserSession.Page> pages=new ArrayList<>();
+        for(Tab tab:tabs)pages.add(new BrowserSession.Page(tab.url,tab.title));
+        sessionStore.save(new BrowserSession(pages,selected));
+    }
+    private void homeSettings(){
+        Tab tab=active();String current=tab==null?"":tab.url;
+        String saved=sessionStore.homeUrl();
+        String[] entries={"Aktuelle Webseite verwenden","Adresse eingeben","Rocky-Startseite (Standard)"};
+        new AlertDialog.Builder(this).setTitle("Startseite festlegen")
+            .setItems(entries,(d,i)->{
+                if(i==0){if(BrowserPolicy.webUri(current)==null){toast("Öffne zuerst eine Webseite.");return;}
+                    sessionStore.setHomeUrl(current);toast("Startseite gespeichert.");}
+                else if(i==1)enterHomeAddress(saved);
+                else {sessionStore.setHomeUrl("");toast("Rocky-Startseite gespeichert.");}
+            }).setNegativeButton("Abbrechen",null).show();
+    }
+    private void enterHomeAddress(String saved){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("https://example.org");
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);input.setText(saved);
+        LinearLayout wrap=line(true);wrap.setPadding(dp(16),dp(8),dp(16),0);wrap.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Eigene Startseite").setView(wrap)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String url=BrowserSession.homeInput(input.getText().toString());
+            if(url==null){input.setError("Gültige HTTP(S)-Adresse eingeben");return;}
+            sessionStore.setHomeUrl(url);dialog.dismiss();toast("Startseite gespeichert.");
+        });
+    }
+    private void sessionSettings(){
+        boolean enabled=sessionStore.restoreEnabled();
+        new AlertDialog.Builder(this).setTitle("Letzte Tabs merken")
+            .setMessage(enabled?"Bei AUS werden die gespeicherten Tab-Adressen gelöscht. Offene Tabs und Lesezeichen bleiben erhalten.":"Beim nächsten Start werden die zuletzt geöffneten Adressen, Titel, Reihenfolge und der aktive Tab lokal wiederhergestellt. Nur der aktive Tab wird geladen. Formulare, Verlauf innerhalb eines Tabs und HTTP-Medienfreigaben werden nicht wiederhergestellt.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
+                sessionStore.setRestoreEnabled(!enabled);if(!enabled)saveSession();
+                toast(enabled?"Tab-Wiederherstellung AUS":"Tab-Wiederherstellung EIN");
+            }).show();
     }
     private static final String PROJECT_URL="https://github.com/music4ever2026-collab/Rocky-Speed-Browser";
     private void showAbout(){
@@ -312,17 +365,19 @@ public final class MainActivity extends Activity {
     private void addTab(boolean select){
         if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal sechs Tabs in der Testversion.");return;}
         Tab t=new Tab();tabs.add(t);
-        if(select||selected<0)switchTab(tabs.size()-1);else refresh();
+        if(select||selected<0)switchTab(tabs.size()-1);else {refresh();saveSession();}
     }
-    private void switchTab(int index){
+    private void switchTab(int index){switchTab(index,true);}
+    private void switchTab(int index,boolean loadPending){
         if(index<0||index>=tabs.size())return;
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
         Tab old=active();if(old!=null&&old.web!=null)old.web.onPause();
         webHost.removeAllViews();selected=index;
         Tab t=active();
         if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));t.web.onResume();}
+        else if(loadPending&&t.pendingRestore){t.pendingRestore=false;navigate(t.url);return;}
         else showHome();
-        address.clearFocus();address.setText(t.url);refresh();
+        address.clearFocus();address.setText(t.url);refresh();saveSession();
     }
     private void closeTab(int index){
         if(index<0||index>=tabs.size())return;
@@ -331,7 +386,7 @@ public final class MainActivity extends Activity {
         tabs.remove(index);dispose(old);
         if(tabs.isEmpty()){selected=-1;addTab(false);}
         else if(wasActive){selected=-1;switchTab(Math.min(index,tabs.size()-1));}
-        else {if(index<selected)selected--;refresh();}
+        else {if(index<selected)selected--;refresh();saveSession();}
     }
     private void dispose(Tab t){
         t.mediaCompatibility.disable();
@@ -349,9 +404,11 @@ public final class MainActivity extends Activity {
         webHost.addView(h,new FrameLayout.LayoutParams(-1,-1));
     }
     private void home(){
-        Tab t=active();if(t==null)return;hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();dispose(t);
-        t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.desktop=false;
-        showHome();address.clearFocus();address.setText("");refresh();
+        Tab t=active();if(t==null)return;
+        String configured=sessionStore.homeUrl();if(!configured.isEmpty()){showToolbar();navigate(configured);return;}
+        hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();dispose(t);
+        t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.desktop=false;t.pendingRestore=false;
+        showHome();address.clearFocus();address.setText("");refresh();saveSession();
     }
     private void submitAddress(){
         String resolved=BrowserPolicy.address(address.getText().toString());
@@ -361,7 +418,7 @@ public final class MainActivity extends Activity {
     }
     private void navigate(String url){
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
-        hideCustom();cancelSource();cancelFile();closeFind();revokeMediaMode(t);t.epoch++;t.url=url;t.loading=true;t.finished=false;t.failed=false;t.console.clear();
+        hideCustom();cancelSource();cancelFile();closeFind();revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
         address.clearFocus();address.setText(url);t.web.loadUrl(url);refresh();
@@ -382,17 +439,22 @@ public final class MainActivity extends Activity {
                 return false;
             }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
-                if(!live(t,v))return;checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;
+                if(!live(t,v))return;checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.title=t.url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;saveSession();
                 if(t==active()){cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
                 if(t.finished&&BrowserPolicy.webUri(url)!=null)store.history(url,t.title);
+                saveSession();
                 if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
-                if(live(t,v)){checkMediaOrigin(t,url);if(t==active())refresh();}
+                if(live(t,v)){
+                    checkMediaOrigin(t,url);
+                    if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){t.url=url;saveSession();}
+                    if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
+                }
             }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
                 h.cancel();if(live(t,v)){revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
@@ -544,7 +606,7 @@ public final class MainActivity extends Activity {
         String[] labels=new String[list.size()];for(int i=0;i<list.size();i++)labels[i]=list.get(i).label();
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(bookmarks?"Lesezeichen":"Verlauf").setNegativeButton("Schließen",null);
         if(labels.length==0)builder.setMessage("Noch keine Einträge.");else builder.setItems(labels,(d,i)->navigate(list.get(i).url));
-        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->new AlertDialog.Builder(this).setMessage("Nur Rocky Speed Browser Verlauf löschen? Cookies und WebView-Sitedaten bleiben erhalten.").setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(a,b)->{store.clearHistory();toast("Verlauf gelöscht.");}).show());
+        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->new AlertDialog.Builder(this).setMessage("Nur Rocky Speed Browser Verlauf löschen? Cookies, WebView-Sitedaten und gespeicherte letzte Tabs bleiben erhalten.").setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(a,b)->{store.clearHistory();toast("Verlauf gelöscht.");}).show());
         else if(labels.length>0)builder.setNeutralButton("Entfernen",(d,w)->new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen").setItems(labels,(a,i)->{store.removeBookmark(list.get(i).url);refresh();}).show());
         builder.show();
     }
@@ -624,13 +686,13 @@ public final class MainActivity extends Activity {
     private void toast(String text){if(!destroyed)Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override public void onBackPressed(){
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
-        if(tabs.size()>1){closeTab(selected);return;}super.onBackPressed();
+        saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){foreground=false;cancelSource();Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}
+    @Override protected void onPause(){saveSession();foreground=false;cancelSource();Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}
     @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
-        destroyed=true;cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
+        saveSession();destroyed=true;cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }
 }
