@@ -137,6 +137,15 @@ jobs:
           test "$(grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/rocky-speed-cert.txt")" = 1
           test "$(wc -l < SIGNER-SHA256.txt)" = 1
           grep -E '^[0-9a-fA-F]{64}$' SIGNER-SHA256.txt
+          python3 - <<'PYTHON'
+          import hashlib, pathlib, zipfile
+          path = "assets/developer-team.webp"
+          expected = pathlib.Path("app/src/main", path).read_bytes()
+          with zipfile.ZipFile("Rocky-Speed-Browser.apk") as apk:
+              assert apk.namelist().count(path) == 1, "Missing or duplicate About portrait"
+              assert apk.read(path) == expected, "About portrait differs from checked source"
+          print("Verified bundled About portrait:", len(expected), hashlib.sha256(expected).hexdigest())
+          PYTHON
           sha256sum Rocky-Speed-Browser.apk > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           echo "Verified non-debuggable release APK, versionCode $GITHUB_RUN_NUMBER, minSdk 26."

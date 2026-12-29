@@ -207,7 +207,49 @@ public final class MainActivity extends Activity {
         menuAction(m,"Adresse teilen",url,this::sharePage);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
+        menuAction(m,"Über Rocky Speed Browser",true,this::showAbout);
         m.show();
+    }
+    private static final String PROJECT_URL="https://github.com/music4ever2026-collab/Rocky-Speed-Browser";
+    private void showAbout(){
+        // Native offline content. The user's explicitly approved portrait is bundled with the APK.
+        LinearLayout body=line(true);body.setGravity(Gravity.CENTER_HORIZONTAL);
+        body.setPadding(dp(16),dp(8),dp(16),dp(16));body.setBackgroundColor(BG);
+        TextView title=label("ROCKY SPEED BROWSER",22,BLUE);
+        title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setGravity(Gravity.CENTER);
+        body.addView(title,new LinearLayout.LayoutParams(-1,-2));
+        String version="Version nicht verfügbar";
+        try{
+            android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
+            long code=Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode;
+            version="Version "+info.versionName+" · Build "+code;
+        }catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        TextView build=label(version,14,MUTED);build.setGravity(Gravity.CENTER);
+        body.addView(build,new LinearLayout.LayoutParams(-1,-2));
+        try(InputStream in=getAssets().open("developer-team.webp")){
+            android.graphics.Bitmap portrait=android.graphics.BitmapFactory.decodeStream(in);
+            if(portrait!=null){
+                ImageView image=new ImageView(this);image.setImageBitmap(portrait);
+                image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setMaxHeight(dp(420));image.setContentDescription("Gemeinsames Entwicklerporträt von Andre und Robo-Rocky");
+                LinearLayout.LayoutParams art=new LinearLayout.LayoutParams(-1,-2);
+                art.topMargin=dp(12);art.bottomMargin=dp(12);body.addView(image,art);
+            }
+        }catch(java.io.IOException ignored){}
+        TextView credits=label("Andre & Robo-Rocky",19,BLUE);
+        credits.setTypeface(Typeface.DEFAULT,Typeface.BOLD);credits.setGravity(Gravity.CENTER);body.addView(credits);
+        TextView message=label("Gemeinsam entwickelt.\nWeb · Streaming · Development",15,TEXT);
+        message.setGravity(Gravity.CENTER);message.setPadding(0,dp(8),0,dp(8));body.addView(message);
+        TextView engine=label("Native Android-Oberfläche · Chromium-basierte Android System WebView",13,MUTED);
+        engine.setGravity(Gravity.CENTER);engine.setPadding(0,0,0,dp(10));body.addView(engine);
+        TextView link=label(PROJECT_URL,13,BLUE);link.setGravity(Gravity.CENTER);link.setTextIsSelectable(true);
+        body.addView(link,new LinearLayout.LayoutParams(-1,-2));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
+        new AlertDialog.Builder(this).setTitle("Über").setView(scroll)
+            .setNegativeButton("GitHub",(d,w)->{
+                if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht. Schließe zuerst einen Tab.");return;}
+                addTab(true);navigate(PROJECT_URL);
+            }).setPositiveButton("Schließen",null).show();
     }
     private void reloadPage(){
         Tab t=active();if(t==null||t.web==null)return;

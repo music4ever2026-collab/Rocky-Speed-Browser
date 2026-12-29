@@ -19,6 +19,8 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
   - Seiteninfo, paginierte Quelltextanzeige, Textsuche und bewusstes Kopieren.
 - Keine Android-Entwickleroptionen und keine USB-Debugging-Freigabe für diese lokalen Ansichten erforderlich. Remote-WebView-Debugging bleibt aus.
 
+- **Über Rocky Speed Browser** im Menü: gemeinsames Entwicklerporträt, installierte App-Version/Buildnummer, Credits und GitHub-Projektlink. Das Bild ist lokal in der APK enthalten.
+
 ## Technische Grundlage
 
 - Native Android-Views und die Chromium-basierte **Android System WebView**, nicht eine eigene Kopie von Chrome oder eine neue Browser-Engine.
@@ -29,7 +31,7 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Entwicklungsstand
 
-Die erste stabil signierte Test-APK (#3 / 0.1.3) ist erfolgreich gebaut und der erste echte Seitenaufruf auf einem Android-Smartphone ist bestätigt. Die folgende kompakte Browserleiste ist auf `development` vorbereitet; die neue Ansicht und weitere Streaming-/Dev-Funktionen müssen am Gerät geprüft werden. Erfolgreiche Development-Builds werden nach den Pflichtprüfungen als **signierte [Test-Releases mit direkter APK](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases)** veröffentlicht. Eine früher installierte Debug-APK mit anderer Signatur lässt sich nicht darüber aktualisieren; die signierte Version ist die Basis für künftige Updates. Main bleibt bis ausdrücklicher Freigabe unverändert.
+Die stabil signierte Test-APK #4 (0.1.4) ist erfolgreich gebaut; die einzeilige Browserleiste und das Aus-/Einblenden wurden am Android-Gerät bestätigt. Die folgende About-Ansicht ist auf `development` vorbereitet. Weitere Streaming-/Dev-Funktionen und die neue About-Darstellung am Gerät werden schrittweise geprüft. Erfolgreiche Development-Builds werden nach den Pflichtprüfungen als **signierte [Test-Releases mit direkter APK](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases)** veröffentlicht. Eine früher installierte Debug-APK mit anderer Signatur lässt sich nicht darüber aktualisieren; die signierte Version ist die Basis für künftige Updates. Main bleibt bis ausdrücklicher Freigabe unverändert.
 
 [Roadmap und Testplan](docs/ROADMAP.md) · [Technische Übergabe](docs/HANDOFF.md)
 

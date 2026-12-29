@@ -15,7 +15,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Folgendes Signing-Paket: separate Release-Job-Bedingungen, vier vom Nutzer in GitHub eingetragene Secrets als einzige Signierquelle, nicht debuggable, Signaturvergleich mit Vorversion und direkter Download als Prerelease auf Development.
 - [x] #3 signierter Release-Build und Assets/Prüfsummen/Signatur verifiziert, erster echter HTTPS-Seitenaufruf auf Andre's Android-Smartphone bestätigt.
 - [x] Kompakte einzeilige Browserleiste nach Nutzerwunsch, Home/Adresse/+/Tab-Zähler/Hamburger-Menü; optionale ausgeblendete Leiste mit sichtbarer Rückkehr und Android-Zurück, kompakte Seitensuche nur auf Wunsch. Unveränderte WebView-/Streaming-/Sicherheitsgrundlage.
-- [ ] Neue Leiste am Gerät prüfen: Breite und Bedienung auf S22/Razr/Tablet, Hoch-/Querformat, große Systemschrift, Tastatur-Los, Tab-Anzahl/Wechsel/Schließen, alle Menüpunkte, Webseitenansicht aus/ein und HTML5-Vollbild, HTTP-/Fehlerhinweise.
+- [x] #4 stabil signiert und Update am Smartphone bestätigt; einzeilige Leiste, natives Menü und Aus-/Einblenden vom Nutzer getestet.
+- [ ] Weitere Geräteprüfung: S22/Razr/Tablet, Querformat, große Systemschrift, Tastatur-Los, Tab-Anzahl/Wechsel/Schließen, alle Menüpunkte und HTML5-Vollbild, HTTP-/Fehlerhinweise.
 - [ ] Echtes Android-Gerät: Start, WebView verfügbar, S22/Razr/Tablet Hoch-/Querformat, Eingabeprüfung, Tabs/Scrollposition, Download/Dateiwahl, HTML5-Vollbild, langsamere Geräte, Seitensuche, DOM/Raw/Console-Ansichten. WebView-Version und Testgerät erfassen, nicht pauschal Chrome-Geschwindigkeit behaupten.
 
 ## 2. Streaming-Spezialisierung
@@ -33,7 +34,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Eigener ausdrücklicher lokaler JavaScript-Testmodus, nur in gewähltem Tab, keine unbekannte Seitenskripte ausführen/übernehmen; Remote-Debugging getrennt, standardmäßig **aus**. Kein Bridge-Objekt für beliebige Seiten.
 
 ## 4. Komfort, Datenschutz, Plattformen
-- [ ] About-Menü mit App-Version, Projektlink, Credits und auf Wunsch gemeinsamem Entwicklerporträt. Veröffentlichung eines persönlichen Bildes nur nach ausdrücklicher Freigabe; kein Bildbestandteil in diesem Paket.
+- [x] About-Menü mit tatsächlicher App-Version, Projektlink, Credits und vom Nutzer ausdrücklich zur öffentlichen Veröffentlichung freigegebenem gemeinsamen Entwicklerporträt. Lokales WebP-Asset, scrollbare native Darstellung.
+- [ ] About-Ansicht auf Smartphone/Tablet in Hoch-/Querformat prüfen (Bild, Version, Scrollen, Schließen und GitHub-Link).
 - [ ] Tab-Wiederherstellung mit klarer Einstellung, zuletzt geschlossene Tabs, optional Session-Restore ohne Hintergrund-Prefetch. Grenzen für aktive Tabs transparent und konfigurierbar nach Speicherprofil.
 - [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, Startseite, per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
