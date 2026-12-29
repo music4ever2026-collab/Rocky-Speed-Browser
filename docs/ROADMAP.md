@@ -38,6 +38,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Eigener ausdrücklicher lokaler JavaScript-Testmodus, nur in gewähltem Tab, keine unbekannte Seitenskripte ausführen/übernehmen; Remote-Debugging getrennt, standardmäßig **aus**. Kein Bridge-Objekt für beliebige Seiten.
 
 ## 4. Komfort, Datenschutz, Plattformen
+- [x] Zentrale Browser-Einstellungen für Startseite, letzte Tabs, Verlauf speichern, normale Cookies zulassen und getrennte bestätigte Löschaktionen: Verlauf (gespeicherte Liste + Vor-/Zurück), Cookies, Android-WebStorage, WebView-Cache. Lesezeichen/Tab-Adressen bleiben separat. Bei Cookie-/WebStorage-Löschung geladene Tabs anhalten, keine automatische Wiederöffnung. Drittanbieter-Cookies weiterhin aus.
+- [ ] Echte Android-Geräteprüfung der Einstellungen, Persistenz, Login-Verhalten und Cookie-Löschcallback, WebStorage, Cache, angehaltene Tabs, Verlauf/Lesezeichen-Trennung, kleine Bildschirme. Inkognito und weitere WebStorage-/Service-Worker-API-Abdeckungen separat prüfen.
 - [x] About-Menü mit tatsächlicher App-Version, Projektlink, Credits und vom Nutzer ausdrücklich zur öffentlichen Veröffentlichung freigegebenem gemeinsamen Entwicklerporträt. Lokales WebP-Asset, scrollbare native Darstellung.
 - [x] #5: About-Porträt, Version 0.1.5 / Build 5, Credits und GitHub-Link sichtbar auf Smartphone per Nutzer-Screenshot bestätigt.
 - [ ] About auf Tablet/Querformat prüfen (Scrollen, Schließen und GitHub-Link-Aktion).
@@ -45,6 +47,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Gerätetest: konfigurierte Startseite, Neustart mit mehreren Tabs und aktiver Position, kein Hintergrund-Prefetch, AUS löscht Session, externe Links, letzte Tabs explizit schließen. Zuletzt geschlossene Tabs und konfigurierbare Speicherprofile später.
 - [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, weitere per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
-- [ ] Browserdaten gezielt löschen mit Bestätigung von Umfang; keine globale TLS-/Zertifikatsabschaltung, keine heimliche Datenübermittlung. Erweiterbares Berechtigungsmodell für Streaming, begrenzte site-specific Optionen.
+- [x] Bestätigte getrennte Basis-Datenlöschung in den Browser-Einstellungen. Keine globale TLS-/Zertifikatsabschaltung, keine heimliche Datenübermittlung.
+- [ ] Erweiterbares Berechtigungsmodell für Streaming und differenzierte Webseiteneinstellungen; vollständige profilbezogene Datenlöschung erst nach belastbarer Android-API-Prüfung.
 - [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, Feinschliff der kompakten Toolbar nach Gerätetest. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.
 - [ ] Eigene stabil signierte Prereleases und Updates mit gleicher Paket-/Zertifikatsidentität; keine Schlüsseldatei im Repo, kein Import alter RMC-/TV-Schlüssel ohne gesonderte Entscheidung. Main bleibt bis ausdrücklicher Freigabe unverändert.

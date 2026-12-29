@@ -53,6 +53,10 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private Button tabCount,restoreToolbar;
     private BrowserStore store;
+    private BrowserPrivacySettings privacy;
+    private boolean clearingData;
+    private long dataGeneration;
+    private AlertDialog dataDialog;
     private BrowserSessionStore sessionStore;
     private String domScript="";
     private View customView;
@@ -84,7 +88,7 @@ public final class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         // Built-in local Developer Tools need no system developer/debug flag.
         WebView.setWebContentsDebuggingEnabled(false);
-        store=new BrowserStore(this);sessionStore=new BrowserSessionStore(this);
+        privacy=new BrowserPrivacySettings(this);store=new BrowserStore(this,privacy);sessionStore=new BrowserSessionStore(this);
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
@@ -106,6 +110,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openIncoming(intent);}
     private void openIncoming(Intent intent) {
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         String url=intent.getDataString();if(BrowserPolicy.webUri(url)==null)return;
         if(active()!=null&&active().pendingRestore&&url.equals(active().url)){switchTab(selected);return;}
         if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht.");if(active().pendingRestore)switchTab(selected);return;}addTab(true);}
@@ -230,6 +235,7 @@ public final class MainActivity extends Activity {
             web,this::toggleReconnect);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
+        menuAction(m,"Einstellungen",true,this::showSettings);
         menuAction(m,"Über Rocky Speed Browser",true,this::showAbout);
         m.show();
     }
@@ -270,6 +276,135 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
                 sessionStore.setRestoreEnabled(!enabled);if(!enabled)saveSession();
                 toast(enabled?"Tab-Wiederherstellung AUS":"Tab-Wiederherstellung EIN");
+            }).show();
+    }
+    private void showSettings(){
+        String[] entries={
+            "Startseite festlegen",
+            "Letzte Tabs merken: "+(sessionStore.restoreEnabled()?"EIN":"AUS"),
+            "Verlauf speichern: "+(privacy.recordHistory()?"EIN":"AUS"),
+            "Cookies zulassen: "+(privacy.acceptCookies()?"EIN":"AUS"),
+            "Verlauf löschen",
+            "Cookies löschen",
+            "Webseitenspeicher löschen",
+            "Cache löschen"
+        };
+        new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
+            .setItems(entries,(d,i)->{
+                switch(i){
+                    case 0:homeSettings();break;
+                    case 1:sessionSettings();break;
+                    case 2:historySettings();break;
+                    case 3:cookieSettings();break;
+                    case 4:confirmClearHistory();break;
+                    case 5:confirmClearCookies();break;
+                    case 6:confirmClearWebStorage();break;
+                    case 7:confirmClearCache();break;
+                }
+            }).setNegativeButton("Schließen",null).show();
+    }
+    private void historySettings(){
+        boolean enabled=privacy.recordHistory();
+        new AlertDialog.Builder(this).setTitle("Verlauf speichern")
+            .setMessage(enabled?"Nach dem Ausschalten werden keine neuen Einträge in der gespeicherten Verlaufsliste hinzugefügt. Alte Einträge, offene Tabs und Lesezeichen bleiben erhalten.":"Besuchte HTTP(S)-Adressen und Titel werden wieder lokal in der Verlaufsliste gespeichert. Keine Cloud-Synchronisierung.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
+                privacy.setRecordHistory(!enabled);toast(enabled?"Verlauf speichern AUS":"Verlauf speichern EIN");
+            }).show();
+    }
+    private void cookieSettings(){
+        boolean enabled=privacy.acceptCookies();
+        new AlertDialog.Builder(this).setTitle("Cookies zulassen")
+            .setMessage(enabled?"Nach dem Ausschalten sendet und akzeptiert Rocky Speed Browser keine Cookies mehr. Bereits gespeicherte Cookies werden nicht automatisch gelöscht. Anmeldungen und manche Webseiten können nicht mehr richtig funktionieren.":"Erlaubt reguläre Cookies für Webseiten in dieser App wieder. Drittanbieter-Cookies bleiben blockiert. Andere Apps sind nicht betroffen.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
+                try{
+                    CookieManager.getInstance().setAcceptCookie(!enabled);privacy.setAcceptCookies(!enabled);
+                    toast(enabled?"Cookies AUS":"Cookies EIN");
+                }catch(RuntimeException e){toast("Cookie-Einstellung konnte nicht geändert werden.");}
+            }).show();
+    }
+    private void confirmClearHistory(){
+        new AlertDialog.Builder(this).setTitle("Verlauf löschen?")
+            .setMessage("Löscht die gespeicherte Verlaufsliste und den Vor-/Zurück-Verlauf aktuell geöffneter Tabs. Lesezeichen, Cookies, Webseitenspeicher und gesicherte Tab-Adressen bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{
+                store.clearHistory();
+                for(Tab t:tabs)if(t.web!=null)t.web.clearHistory();
+                toast("Verlauf gelöscht.");
+            }).show();
+    }
+    /** Retire live renderers so the open pages cannot immediately recreate cleared data. */
+    private void parkPagesForDataClear(){
+        hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();
+        for(Tab t:tabs){
+            dispose(t);t.loading=false;t.finished=false;t.failed=false;t.desktop=false;t.progress=0;
+            t.pendingRestore=BrowserPolicy.webUri(t.url)!=null;
+        }
+        showToolbar();Tab t=active();
+        if(t!=null){
+            address.clearFocus();address.setText(t.url);
+            if(t.pendingRestore)showParkedPage(t);else showHome();
+            refresh();saveSession();
+        }
+    }
+    private void showParkedPage(Tab t){
+        LinearLayout body=line(true);body.setGravity(Gravity.CENTER);body.setPadding(dp(16),dp(16),dp(16),dp(16));
+        TextView title=label("Seite angehalten",20,BLUE);title.setGravity(Gravity.CENTER);body.addView(title);
+        TextView url=label(t.url,14,MUTED);url.setMaxLines(3);url.setGravity(Gravity.CENTER);body.addView(url);
+        Button open=button("Seite erneut öffnen",()->{
+            if(t==active()&&t.pendingRestore&&!clearingData)navigate(t.url);
+        });LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.topMargin=dp(12);body.addView(open,lp);
+        webHost.addView(body,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void confirmClearCookies(){
+        new AlertDialog.Builder(this).setTitle("Cookies löschen?")
+            .setMessage("Löscht alle Cookies dieser App. Alle geladenen Webseiten werden angehalten; Tab-Adressen und Lesezeichen bleiben erhalten. Beim erneuten Öffnen können Anmeldungen nötig sein. Verlauf, Cache und Webseitenspeicher bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->clearCookies()).show();
+    }
+    private void clearCookies(){
+        if(clearingData)return;
+        long token=++dataGeneration;clearingData=true;
+        dataDialog=new AlertDialog.Builder(this).setTitle("Cookies löschen").setMessage("Cookie-Speicher wird bereinigt …").setCancelable(false).create();
+        dataDialog.show();
+        root.postDelayed(()->finishCookieClear(token,"Cookie-Löschung nicht bestätigt. Bitte später prüfen."),15000);
+        try{
+            parkPagesForDataClear();
+            CookieManager manager=CookieManager.getInstance();
+            manager.removeAllCookies(removed->{
+                Thread worker=new Thread(()->{
+                    String message;
+                    try{manager.flush();message=Boolean.TRUE.equals(removed)?"Cookie-Löschung abgeschlossen.":"Cookie-Löschung abgeschlossen; keine entfernten Cookies gemeldet.";}
+                    catch(RuntimeException e){message="Cookie-Löschung nicht vollständig bestätigt.";}
+                    final String result=message;
+                    runOnUiThread(()->finishCookieClear(token,result));
+                },"rocky-cookie-flush");
+                worker.setDaemon(true);worker.start();
+            });
+        }catch(RuntimeException e){finishCookieClear(token,"Cookie-Löschung fehlgeschlagen.");}
+    }
+    private void finishCookieClear(long token,String message){
+        if(destroyed||!clearingData||token!=dataGeneration)return;
+        clearingData=false;
+        if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}
+        toast(message);
+    }
+    private void confirmClearWebStorage(){
+        new AlertDialog.Builder(this).setTitle("Webseitenspeicher löschen?")
+            .setMessage("Entfernt den von Android WebStorage verwalteten JavaScript-Webseitenspeicher (z. B. Local Storage). Alle gerade geladenen Seiten werden angehalten; Webseiten können Einstellungen oder Anmeldestatus verlieren. Cookies, Verlauf, Cache und Lesezeichen werden nicht separat gelöscht.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{
+                try{parkPagesForDataClear();WebStorage.getInstance().deleteAllData();toast("Löschung des Webseitenspeichers ausgelöst.");}
+                catch(RuntimeException e){toast("Webseitenspeicher konnte nicht gelöscht werden.");}
+            }).show();
+    }
+    private void confirmClearCache(){
+        new AlertDialog.Builder(this).setTitle("Cache löschen?")
+            .setMessage("Entfernt den WebView-Ressourcencache dieser App. Webseiten müssen Ressourcen danach gegebenenfalls neu laden; Cookies, Verlauf, Lesezeichen und Tab-Adressen bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{
+                WebView view=null;boolean temporary=false;
+                try{
+                    for(Tab t:tabs)if(t.web!=null){view=t.web;break;}
+                    if(view==null){view=new WebView(this);temporary=true;}
+                    view.clearCache(true);toast("Cache gelöscht.");
+                }catch(RuntimeException e){toast("Cache konnte nicht gelöscht werden.");}
+                finally{if(temporary&&view!=null)view.destroy();}
             }).show();
     }
     private static final String PROJECT_URL="https://github.com/music4ever2026-collab/Rocky-Speed-Browser";
@@ -467,6 +602,7 @@ public final class MainActivity extends Activity {
     }
     private void navigate(String url){
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
+        if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
@@ -480,6 +616,7 @@ public final class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(true);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        CookieManager.getInstance().setAcceptCookie(privacy.acceptCookies());
         CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
@@ -665,7 +802,7 @@ public final class MainActivity extends Activity {
         String[] labels=new String[list.size()];for(int i=0;i<list.size();i++)labels[i]=list.get(i).label();
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(bookmarks?"Lesezeichen":"Verlauf").setNegativeButton("Schließen",null);
         if(labels.length==0)builder.setMessage("Noch keine Einträge.");else builder.setItems(labels,(d,i)->navigate(list.get(i).url));
-        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->new AlertDialog.Builder(this).setMessage("Nur Rocky Speed Browser Verlauf löschen? Cookies, WebView-Sitedaten und gespeicherte letzte Tabs bleiben erhalten.").setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(a,b)->{store.clearHistory();toast("Verlauf gelöscht.");}).show());
+        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->confirmClearHistory());
         else if(labels.length>0)builder.setNeutralButton("Entfernen",(d,w)->new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen").setItems(labels,(a,i)->{store.removeBookmark(list.get(i).url);refresh();}).show());
         builder.show();
     }
@@ -751,7 +888,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
-        saveSession();destroyed=true;cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
+        saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }
 }

@@ -15,7 +15,9 @@ final class BrowserStore {
         String label(){return (title.isEmpty()?url:title)+"\n"+url;}
     }
     private final SharedPreferences prefs;
-    BrowserStore(Context c){prefs=c.getSharedPreferences("rocky-browser-lists",Context.MODE_PRIVATE);}
+    private final BrowserPrivacySettings privacy;
+    BrowserStore(Context c,BrowserPrivacySettings settings){this(c.getSharedPreferences("rocky-browser-lists",Context.MODE_PRIVATE),settings);}
+    BrowserStore(SharedPreferences preferences,BrowserPrivacySettings settings){prefs=preferences;privacy=settings;}
     List<Entry> read(boolean bookmarks){
         List<Entry> result=new ArrayList<>();
         String raw=prefs.getString(bookmarks?"bookmarks":"history","[]");
@@ -46,7 +48,7 @@ final class BrowserStore {
         if(!removed)items.add(0,new Entry(url,title));write(true,items);return !removed;
     }
     void history(String url,String title){
-        if(BrowserPolicy.webUri(url)==null)return;
+        if(!privacy.recordHistory()||BrowserPolicy.webUri(url)==null)return;
         List<Entry> items=read(false);items.removeIf(e->e.url.equals(url));items.add(0,new Entry(url,title));write(false,items);
     }
     void removeBookmark(String url){List<Entry> items=read(true);items.removeIf(e->e.url.equals(url));write(true,items);}
