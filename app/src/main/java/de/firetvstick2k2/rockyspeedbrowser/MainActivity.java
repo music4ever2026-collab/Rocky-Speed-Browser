@@ -45,13 +45,13 @@ public final class MainActivity extends Activity {
     private long sourceGeneration;
     private int selected=-1, nextId=1;
     private FrameLayout root, webHost;
-    private LinearLayout chrome,tabStrip,findBar;
+    private LinearLayout chrome,compactRow,findBar;
     private EditText findText;
     private TextView findCount;
     private EditText address;
     private TextView status;
     private ProgressBar progress;
-    private Button back,forward,reload,star;
+    private Button tabCount,restoreToolbar;
     private BrowserStore store;
     private String domScript="";
     private View customView;
@@ -130,52 +130,89 @@ public final class MainActivity extends Activity {
         });
         LinearLayout layout=line(true);root.addView(layout,new FrameLayout.LayoutParams(-1,-1));
         chrome=line(true);chrome.setPadding(dp(8),dp(5),dp(8),dp(4));layout.addView(chrome,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout header=line(false);header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand=label("ROCKY SPEED",17,BLUE);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        addAction(header,button("+ Tab",()->addTab(true)));
-        addAction(header,button("</> Dev",this::developerMenu));
-        chrome.addView(header);
-        LinearLayout input=line(false);input.setGravity(Gravity.CENTER_VERTICAL);
+        // A single, weighted address row: four fixed 48dp touch targets, the rest for the URL.
+        compactRow=line(false);compactRow.setGravity(Gravity.CENTER_VERTICAL);
+        addCompact(compactRow,compactButton("⌂","Startseite",this::home));
         address=new EditText(this);address.setTextColor(TEXT);address.setHintTextColor(MUTED);address.setTextSize(15);
         address.setHint("Adresse oder Suche");address.setSingleLine(true);address.setSelectAllOnFocus(true);
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setPadding(dp(12),0,dp(10),0);address.setBackground(box(PANEL,BLUE));
-        address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){submitAddress();return true;}return false;});
-        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,dp(49),1);ip.rightMargin=dp(5);input.addView(address,ip);
-        addAction(input,button("Los",this::submitAddress));chrome.addView(input);
-        LinearLayout controls=line(false);controls.setPadding(0,dp(5),0,0);
-        back=button("‹",()->{Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack())t.web.goBack();});
-        back.setContentDescription("Zurück");addAction(controls,back);
-        forward=button("›",()->{Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoForward())t.web.goForward();});
-        forward.setContentDescription("Vorwärts");addAction(controls,forward);
-        reload=button("Neu laden",()->{Tab t=active();if(t!=null&&t.web!=null){if(t.loading){cancelSource();cancelFile();t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}else t.web.reload();}});
-        addAction(controls,reload);
-        star=button("☆",this::bookmark);star.setContentDescription("Lesezeichen umschalten");addAction(controls,star);
-        addAction(controls,button("Lesezeichen",()->showList(true)));
-        addAction(controls,button("Verlauf",()->showList(false)));
-        addAction(controls,button("Desktop",this::toggleDesktop));
-        addAction(controls,button("Seitensuche",this::showFind));
-        addAction(controls,button("Teilen",this::sharePage));
-        addAction(controls,button("Start",this::home));
-        addAction(controls,button("Tabs",this::tabMenu));
-        chrome.addView(horizontal(controls));
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setPadding(dp(9),0,dp(9),0);address.setBackground(box(PANEL,BLUE));
+        address.setContentDescription("Adresse oder Suche");
+        address.setOnEditorActionListener((v,action,event)->{
+            if(action==EditorInfo.IME_ACTION_GO||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){submitAddress();return true;}return false;
+        });
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,dp(48),1);ip.rightMargin=dp(3);compactRow.addView(address,ip);
+        addCompact(compactRow,compactButton("+","Neuer Tab",()->addTab(true)));
+        tabCount=compactButton("1","Tabs",this::tabMenu);addCompact(compactRow,tabCount);
+        Button menu=compactButton("☰","Browser-Menü",()->{});menu.setOnClickListener(v->browserMenu(menu));
+        compactRow.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
         findBar=line(false);findBar.setGravity(Gravity.CENTER_VERTICAL);findBar.setPadding(0,dp(4),0,0);
         findText=new EditText(this);findText.setSingleLine(true);findText.setTextSize(14);findText.setTextColor(TEXT);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
         findText.setInputType(InputType.TYPE_CLASS_TEXT);findText.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         findBar.addView(findText,new LinearLayout.LayoutParams(0,dp(48),1));
         findText.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){runFind();return true;}return false;});
-        addAction(findBar,button("Go",this::runFind));
-        addAction(findBar,button("‹",()->findNext(false)));
-        addAction(findBar,button("›",()->findNext(true)));
-        findCount=label("",11,BLUE);findBar.addView(findCount);addAction(findBar,button("×",this::closeFind));
+        addCompact(findBar,compactButton("⌕","Suche starten",this::runFind));
+        addCompact(findBar,compactButton("‹","Vorheriger Treffer",()->findNext(false)));
+        addCompact(findBar,compactButton("›","Nächster Treffer",()->findNext(true)));
+        findCount=label("",11,BLUE);
+        findCount.setMaxWidth(dp(54));findCount.setSingleLine(true);findBar.addView(findCount);
+        findBar.addView(compactButton("×","Seitensuche schließen",this::closeFind),new LinearLayout.LayoutParams(dp(48),dp(48)));
         chrome.addView(findBar);findBar.setVisibility(View.GONE);
-        tabStrip=line(false);tabStrip.setPadding(0,dp(5),0,0);chrome.addView(horizontal(tabStrip));
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
-        status=label("",12,MUTED);status.setSingleLine(true);chrome.addView(status);
+        status=label("",12,MUTED);status.setMaxLines(2);chrome.addView(status);status.setVisibility(View.GONE);
         webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);layout.addView(webHost,new LinearLayout.LayoutParams(-1,0,1));
+        restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
+        FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
+        restoreParams.setMargins(dp(6),dp(6),dp(8),dp(8));root.addView(restoreToolbar,restoreParams);
+        restoreToolbar.setVisibility(View.GONE);
         setContentView(root);root.requestApplyInsets();
+    }
+    private Button compactButton(String glyph,String description,Runnable action){
+        Button b=button(glyph,action);b.setTextSize(21);b.setTextColor(BLUE);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(0);b.setMinimumHeight(0);
+        b.setPadding(0,0,0,0);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setIncludeFontPadding(false);
+        b.setAutoSizeTextTypeUniformWithConfiguration(14,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        b.setContentDescription(description);b.setTooltipText(description);return b;
+    }
+    private void addCompact(LinearLayout row,Button b){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(48),dp(48));p.rightMargin=dp(3);row.addView(b,p);
+    }
+    private void showToolbar(){
+        compactRow.setVisibility(View.VISIBLE);restoreToolbar.setVisibility(View.GONE);chrome.setPadding(dp(8),dp(5),dp(8),dp(4));
+    }
+    private void hideToolbar(){
+        Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
+        closeFind();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+        address.clearFocus();compactRow.setVisibility(View.GONE);restoreToolbar.setVisibility(View.VISIBLE);chrome.setPadding(dp(8),0,dp(8),0);
+        toast("Leiste über ⌃ oder Android-Zurück einblenden.");
+    }
+    private void menuAction(PopupMenu menu,String title,boolean enabled,Runnable action){
+        menu.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{action.run();return true;});
+    }
+    private void browserMenu(View anchor){
+        Tab t=active();boolean web=t!=null&&t.web!=null;
+        boolean url=t!=null&&BrowserPolicy.webUri(t.url)!=null;
+        PopupMenu m=new PopupMenu(this,anchor);
+        menuAction(m,"Adresse öffnen / suchen",true,this::submitAddress);
+        menuAction(m,"Zurück",web&&t.web.canGoBack(),()->{Tab a=active();if(a!=null&&a.web!=null&&a.web.canGoBack())a.web.goBack();});
+        menuAction(m,"Vorwärts",web&&t.web.canGoForward(),()->{Tab a=active();if(a!=null&&a.web!=null&&a.web.canGoForward())a.web.goForward();});
+        menuAction(m,web&&t.loading?"Stopp":"Neu laden",web,this::reloadPage);
+        menuAction(m,url&&store.isBookmarked(t.url)?"★ Lesezeichen entfernen":"☆ Lesezeichen speichern",url,this::bookmark);
+        menuAction(m,"Lesezeichen",true,()->showList(true));
+        menuAction(m,"Verlauf",true,()->showList(false));
+        menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
+        menuAction(m,"Seitensuche",web,this::showFind);
+        menuAction(m,"Adresse teilen",url,this::sharePage);
+        menuAction(m,"</> Developer Tools",web,this::developerMenu);
+        menuAction(m,"Webseitenansicht: Leiste ausblenden",web,this::hideToolbar);
+        m.show();
+    }
+    private void reloadPage(){
+        Tab t=active();if(t==null||t.web==null)return;
+        if(t.loading){cancelSource();cancelFile();t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
+        else t.web.reload();
     }
     private Tab active(){return selected>=0&&selected<tabs.size()?tabs.get(selected):null;}
     private boolean live(Tab t, WebView w){return !destroyed&&tabs.contains(t)&&t.web==w;}
@@ -191,7 +228,7 @@ public final class MainActivity extends Activity {
     }
     private void switchTab(int index){
         if(index<0||index>=tabs.size())return;
-        hideCustom();cancelSource();cancelFile();closeFind();
+        hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
         Tab old=active();if(old!=null&&old.web!=null)old.web.onPause();
         webHost.removeAllViews();selected=index;
         Tab t=active();
@@ -214,6 +251,7 @@ public final class MainActivity extends Activity {
     }
     private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
     private void showHome(){
+        showToolbar();
         LinearLayout h=line(true);h.setGravity(Gravity.CENTER);h.setPadding(dp(16),dp(16),dp(16),dp(16));
         TextView name=label("ROCKY SPEED BROWSER",24,BLUE);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);name.setGravity(Gravity.CENTER);
         h.addView(name);TextView desc=label("Web · Streaming · Development",15,MUTED);desc.setGravity(Gravity.CENTER);h.addView(desc);
@@ -351,22 +389,24 @@ public final class MainActivity extends Activity {
     }
     private void refresh(){
         Tab t=active();if(t==null)return;
-        back.setEnabled(t.web!=null&&t.web.canGoBack());forward.setEnabled(t.web!=null&&t.web.canGoForward());
-        reload.setEnabled(t.web!=null);reload.setText(t.loading?"Stopp":"Neu laden");star.setText(store.isBookmarked(t.url)?"★":"☆");
-        progress.setVisibility(t.loading?View.VISIBLE:View.INVISIBLE);progress.setProgress(t.progress);
+        progress.setVisibility(t.loading?View.VISIBLE:View.GONE);progress.setProgress(t.progress);
         String msg=t.failed?"Seite nicht vollständig geladen":t.loading?"Lädt …":BrowserPolicy.webUri(t.url)==null?"Bereit":BrowserPolicy.isHttp(t.url)?"HTTP · unverschlüsselt":"HTTPS";
         updateStatus(msg,t.failed||BrowserPolicy.isHttp(t.url));refreshTabs();
     }
-    private void updateStatus(String msg,boolean warning){status.setText(msg);status.setTextColor(warning?WARN:MUTED);}
+    private void updateStatus(String msg,boolean warning){
+        Tab t=active();boolean http=t!=null&&BrowserPolicy.isHttp(t.url);
+        BrowserChromeStatus info=BrowserChromeStatus.of(msg,warning,http);
+        status.setText(info.text);status.setTextColor(info.warning?WARN:MUTED);
+        // Never hide the HTTP warning or an actual error in the clean page view.
+        status.setVisibility(info.visible?View.VISIBLE:View.GONE);
+    }
     private void refreshTabs(){
-        tabStrip.removeAllViews();
-        for(int i=0;i<tabs.size();i++){final int index=i;Tab t=tabs.get(i);String title=t.title==null?"Tab":t.title;
-            if(title.length()>24)title=title.substring(0,23)+"…";
-            Button b=button((i==selected?"● ":"")+title,()->switchTab(index));b.setTextColor(i==selected?BLUE:TEXT);addAction(tabStrip,b);}
+        int n=tabs.size();String description=n+" offene Tabs – auswählen oder schließen";
+        tabCount.setText(Integer.toString(n));tabCount.setContentDescription(description);tabCount.setTooltipText(description);
     }
     private void tabMenu(){
         String[] entries=new String[tabs.size()*2];
-        for(int i=0;i<tabs.size();i++){entries[i*2]="Öffnen: "+tabs.get(i).title;entries[i*2+1]="Schließen: "+tabs.get(i).title;}
+        for(int i=0;i<tabs.size();i++){String title=tabs.get(i).title;if(title==null||title.isEmpty())title="Neuer Tab";if(title.length()>80)title=title.substring(0,80)+"…";entries[i*2]=(i==selected?"● Aktiv: ":"Öffnen: ")+title;entries[i*2+1]="Schließen: "+title;}
         new AlertDialog.Builder(this).setTitle("Tabs").setItems(entries,(d,i)->{if(i%2==0)switchTab(i/2);else closeTab(i/2);}).show();
     }
     private void showFind(){
@@ -404,7 +444,7 @@ public final class MainActivity extends Activity {
     }
     private void bookmark(){
         Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
-        boolean saved=store.toggleBookmark(t.url,t.title);star.setText(saved?"★":"☆");toast(saved?"Lesezeichen gespeichert.":"Lesezeichen entfernt.");
+        boolean saved=store.toggleBookmark(t.url,t.title);toast(saved?"Lesezeichen gespeichert.":"Lesezeichen entfernt.");
     }
     private void showList(boolean bookmarks){
         List<BrowserStore.Entry> list=store.read(bookmarks);
@@ -490,7 +530,7 @@ public final class MainActivity extends Activity {
     private void copy(String text){((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Rocky Speed Browser",text));toast("Kopiert.");}
     private void toast(String text){if(!destroyed)Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override public void onBackPressed(){
-        if(customView!=null){hideCustom();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){t.web.goBack();return;}
+        if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){t.web.goBack();return;}
         if(tabs.size()>1){closeTab(selected);return;}super.onBackPressed();
     }
     @Override protected void onPause(){foreground=false;cancelSource();Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}

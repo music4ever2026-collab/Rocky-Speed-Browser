@@ -8,12 +8,14 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Maximal sechs echte WebView-Tabs (leere Tabs erst bei Navigation), kein Hintergrund-Prefetch; Tabwechsel, Tab schließen, expliziter langer Linkdruck: neuer Tab/Kopieren, Renderer-Ausfall auffangen ohne automatisches Reload.
 - [x] Lokale Lesezeichen (128), Verlauf (200), Verlauf löschen separat von Cookies; einfache Seitensuche mit Trefferzahl und vor/zurück, Teilen via Android-Chooser. Desktopmodus pro Tab. Keine Suchanfragen bei bloßem Tippen; keine Cloud-Synchronisierung.
 - [x] HTML5-Video-Vollbild, keine erzwungene Orientierung, Rückweg, Display bleibt im Vollbild aktiv. Datei-Auswahl über Android-Chooser nur auf ausdrückliche Auswahl; explizite Downloadbestätigung (normale HTTP(S)-URLs, keine kopierten WebView-Anmeldedaten; keine Blob-Downloads in diesem Paket).
-- [x] Dev-Knopf ohne zusätzliche Android-Entwickleroptionen: momentanes DOM, separater GET-Quelltext, Tab-Konsole, Seiteninfo. Paginierter Text, Suche, Kopieren; keine JavaScript-Bridge zu fremden Seiten, kein Remote-Debugging.
+- [x] Dev-Menü ohne zusätzliche Android-Entwickleroptionen: momentanes DOM, separater GET-Quelltext, Tab-Konsole, Seiteninfo. Paginierter Text, Suche, Kopieren; keine JavaScript-Bridge zu fremden Seiten, kein Remote-Debugging.
 - [x] Sichere Grundregeln: Zertifikate nicht umgehen, kein globaler Mixed-Content-Modus, explizite HTTP-URLs markiert, keine Auto-Weitergabe von WebView-Cookies für Raw Source/Downloads, Kamera/Mikrofon/Standort und weitere WebView-Berechtigungen nicht automatisch erteilen, keine automatischen externen Intent-/file-/content-/javascript:-URLs.
 - [x] 12 lokale JVM-Tests (Navigation, Unicode-Seiten, sichere Dateinamen, lokale HTTP-Quelle, keine Redirectfolge/Medienbody, Größengrenze) und 7 DOM-Mock-Fälle; Java-API-Typprüfung gegen offizielles Android-36.1-SDK. Keine APK-/Geräteprüfung behauptet.
 - [x] #2 tatsächlicher Android-Debug-Build erfolgreich, 12 JUnit und sieben DOM-Prüfungen, App-ID, Version, SDK, Debug-Signatur und Prüfsumme geprüft.
 - [x] Folgendes Signing-Paket: separate Release-Job-Bedingungen, vier vom Nutzer in GitHub eingetragene Secrets als einzige Signierquelle, nicht debuggable, Signaturvergleich mit Vorversion und direkter Download als Prerelease auf Development.
-- [ ] Ersten tatsächlichen signierten Dev-Build und Assets/Prüfsummen/Signatur verifizieren.
+- [x] #3 signierter Release-Build und Assets/Prüfsummen/Signatur verifiziert, erster echter HTTPS-Seitenaufruf auf Andre's Android-Smartphone bestätigt.
+- [x] Kompakte einzeilige Browserleiste nach Nutzerwunsch, Home/Adresse/+/Tab-Zähler/Hamburger-Menü; optionale ausgeblendete Leiste mit sichtbarer Rückkehr und Android-Zurück, kompakte Seitensuche nur auf Wunsch. Unveränderte WebView-/Streaming-/Sicherheitsgrundlage.
+- [ ] Neue Leiste am Gerät prüfen: Breite und Bedienung auf S22/Razr/Tablet, Hoch-/Querformat, große Systemschrift, Tastatur-Los, Tab-Anzahl/Wechsel/Schließen, alle Menüpunkte, Webseitenansicht aus/ein und HTML5-Vollbild, HTTP-/Fehlerhinweise.
 - [ ] Echtes Android-Gerät: Start, WebView verfügbar, S22/Razr/Tablet Hoch-/Querformat, Eingabeprüfung, Tabs/Scrollposition, Download/Dateiwahl, HTML5-Vollbild, langsamere Geräte, Seitensuche, DOM/Raw/Console-Ansichten. WebView-Version und Testgerät erfassen, nicht pauschal Chrome-Geschwindigkeit behaupten.
 
 ## 2. Streaming-Spezialisierung
@@ -24,16 +26,17 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Messbare Performance: kalter/warm gestarteter Browser, Zeit bis erste Seite, Speicher pro Tab, Video-Frames/CPU und Akku auf realem Smartphone/Tablet. Tab-Suspendierung und Wiederherstellung nur nach belastbaren Tests.
 
 ## 3. Development-Cockpit
-- [x] Stets erreichbarer lokaler Dev-Knopf, DOM- und separater Quelltext klar unterscheidbar, echte Konsolenmeldungen, beschränkte Textsuche und Kopieren.
+- [x] Direkt erreichbarer lokaler Dev-Menüpunkt, DOM- und separater Quelltext klar unterscheidbar, echte Konsolenmeldungen, beschränkte Textsuche und Kopieren.
 - [ ] Syntaxfarben, Zeilennummern, Suche mit Trefferposition/-Markierung, expliziter TXT-/HTML-Export über Dokumentauswahl und Warnung, dass Seitentext private Inhalte enthalten kann.
 - [ ] DOM-Baum, Elementinspektor, CSS-/Layout-Informationen und gezielte Ansicht von Attributen im aktuell autorisierten Tab; keine unsichtbaren Cross-Origin-Frame-Dokumente, kein heimlicher Zugriff auf Passwortfelder oder Browser-Speicher.
 - [ ] Seiteninformationen (Status, MIME, Navigation/Performance Timing, gefilterte Netzwerk-Metadaten soweit WebView öffentliche API bereitstellt; kein Versprechen, jeden ursprünglichen Response-Body abfangen zu können), strukturierte Konsolenfilter und Logs nur bewusst exportieren.
 - [ ] Eigener ausdrücklicher lokaler JavaScript-Testmodus, nur in gewähltem Tab, keine unbekannte Seitenskripte ausführen/übernehmen; Remote-Debugging getrennt, standardmäßig **aus**. Kein Bridge-Objekt für beliebige Seiten.
 
 ## 4. Komfort, Datenschutz, Plattformen
+- [ ] About-Menü mit App-Version, Projektlink, Credits und auf Wunsch gemeinsamem Entwicklerporträt. Veröffentlichung eines persönlichen Bildes nur nach ausdrücklicher Freigabe; kein Bildbestandteil in diesem Paket.
 - [ ] Tab-Wiederherstellung mit klarer Einstellung, zuletzt geschlossene Tabs, optional Session-Restore ohne Hintergrund-Prefetch. Grenzen für aktive Tabs transparent und konfigurierbar nach Speicherprofil.
 - [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, Startseite, per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
 - [ ] Browserdaten gezielt löschen mit Bestätigung von Umfang; keine globale TLS-/Zertifikatsabschaltung, keine heimliche Datenübermittlung. Erweiterbares Berechtigungsmodell für Streaming, begrenzte site-specific Optionen.
-- [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, optionale kompakte Toolbar. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.
+- [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, Feinschliff der kompakten Toolbar nach Gerätetest. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.
 - [ ] Eigene stabil signierte Prereleases und Updates mit gleicher Paket-/Zertifikatsidentität; keine Schlüsseldatei im Repo, kein Import alter RMC-/TV-Schlüssel ohne gesonderte Entscheidung. Main bleibt bis ausdrücklicher Freigabe unverändert.

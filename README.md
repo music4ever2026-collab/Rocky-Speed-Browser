@@ -7,12 +7,12 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Erste Testetappe
 
-- Native, kompakte Android-Oberfläche mit Adressleiste, expliziter Websuche, Vor-/Zurück, Neu laden/Stopp und maximal sechs lokalen WebView-Tabs.
+- Kompakte Android-Browserleiste (Home, Adresse/Suche, neuer Tab, Tab-Zähler, Hamburger-Menü) in einer Zeile. Vor-/Zurück, Neu laden/Stopp und maximal sechs lokale WebView-Tabs. Adressen mit Tastatur-„Los“ oder Menü absenden; die Leiste kann für die Webseitenansicht ausgeblendet und mit dem Pfeil unten rechts oder Android-Zurück wieder angezeigt werden. HTTP- und Fehlerhinweise bleiben sichtbar.
 - Lesezeichen und Verlauf lokal speichern, Einträge verwalten; keine Telemetrie, keine Synchronisierung, keine automatische Adressvorschlag-Anfrage.
 - Standard-HTTPS für eingegebene Domains; bewusst eingegebene HTTP-Adressen funktionieren mit sichtbarem Hinweis. WebView-Zertifikatsfehler werden abgewiesen, gemischte Inhalte nicht global freigegeben.
 - HTML5-Wiedergabe mit einem eigenen Vollbild-Container, Rückweg über Zurück, Display während der Vollbildwiedergabe aktiv. Desktop-/Mobilmodus pro Tab.
 - Seitensuche, Links teilen, bewusstes Öffnen eines Links in einem neuen Tab, explizite Android-Dateiauswahl und Downloadbestätigung.
-- Entwicklerknopf **`</> Dev`**, direkt im normalen Browser erreichbar:
+- Entwicklerwerkzeuge **`</> Developer Tools`**, direkt im Hamburger-Menü erreichbar:
   - **Aktuelles DOM**: Struktur der bereits gerenderten Seite als begrenzter, lesbarer HTML-Text.
   - **Server-Quelltext**: ausdrücklich neu ausgeführter GET-Abruf, ohne Weitergabe von WebView-Login-Cookies; keine Behauptung, dass dies die ursprüngliche Antwort der vorigen Navigation sei.
   - **JavaScript-Konsole**: maximal 100 gepufferte Meldungen des Tabs seit dem letzten Navigationsstart, einschließlich möglicher Frames. Nur im Arbeitsspeicher.
@@ -29,7 +29,7 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Entwicklungsstand
 
-Die erste Etappe ist auf `development`. Der Android-Build #2 (0.1.2) wurde erfolgreich als Debug-Test-APK gebaut. Seit dem folgenden Signing-Paket werden erfolgreiche Development-Builds nach den Pflichtprüfungen als **signierte [Test-Releases mit direkter APK](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases)** vorbereitet. Der erste signierte Release-Build und die App-Signaturprüfung stehen noch aus; die bisherige Debug-APK besitzt keine stabile Updateidentität. Eine bereits installierte Debug-APK mit anderer Signatur lässt sich nicht darüber aktualisieren. Main wird erst nach ausdrücklicher Freigabe und tatsächlichem Test aktualisiert.
+Die erste stabil signierte Test-APK (#3 / 0.1.3) ist erfolgreich gebaut und der erste echte Seitenaufruf auf einem Android-Smartphone ist bestätigt. Die folgende kompakte Browserleiste ist auf `development` vorbereitet; die neue Ansicht und weitere Streaming-/Dev-Funktionen müssen am Gerät geprüft werden. Erfolgreiche Development-Builds werden nach den Pflichtprüfungen als **signierte [Test-Releases mit direkter APK](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases)** veröffentlicht. Eine früher installierte Debug-APK mit anderer Signatur lässt sich nicht darüber aktualisieren; die signierte Version ist die Basis für künftige Updates. Main bleibt bis ausdrücklicher Freigabe unverändert.
 
 [Roadmap und Testplan](docs/ROADMAP.md) · [Technische Übergabe](docs/HANDOFF.md)
 

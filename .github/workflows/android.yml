@@ -32,7 +32,7 @@ jobs:
         with:
           gradle-version: "9.6.0"
           cache-read-only: false
-      - name: Test navigation policy, Unicode paging and bounded source GET
+      - name: Test navigation policy, compact status, Unicode paging and bounded source GET
         run: gradle --no-daemon :app:testDebugUnitTest -ProckyBuildCode="$GITHUB_RUN_NUMBER"
       - name: Verify bounded local DOM serializer (mock document)
         run: node tools/test_dom_snapshot.js
@@ -44,7 +44,7 @@ jobs:
           assert files, "Missing test reports"
           roots=[ET.parse(f).getroot() for f in files]
           counts={key:sum(int(r.attrib.get(key,0)) for r in roots) for key in ("tests","failures","errors","skipped")}
-          assert counts["tests"] >= 12 and counts["failures"] == counts["errors"] == counts["skipped"] == 0, counts
+          assert counts["tests"] >= 16 and counts["failures"] == counts["errors"] == counts["skipped"] == 0, counts
           print("Verified unit test results:",counts)
           PY
       - name: Build internal pull-request debug preview
