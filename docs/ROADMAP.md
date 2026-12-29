@@ -54,3 +54,12 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Erweiterbares Berechtigungsmodell für Streaming und differenzierte Webseiteneinstellungen; vollständige profilbezogene Datenlöschung erst nach belastbarer Android-API-Prüfung.
 - [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, Feinschliff der kompakten Toolbar nach Gerätetest. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.
 - [ ] Eigene stabil signierte Prereleases und Updates mit gleicher Paket-/Zertifikatsidentität; keine Schlüsseldatei im Repo, kein Import alter RMC-/TV-Schlüssel ohne gesonderte Entscheidung. Main bleibt bis ausdrücklicher Freigabe unverändert.
+
+
+### Downloadübersicht und Favoritenstruktur (Dev)
+- [x] Eigene Download-IDs, Suche/Typfilter/Status/Größe/Fortschritt, ausdrücklich öffnen.
+- [x] Entfernen aus Liste ohne Löschen, kein DownloadManager.remove().
+- [x] Lokale Rocky-Ordner und Unterordner, Lesezeichen speichern/verschieben/entfernen, nur leere Ordner löschen; bisherige Einträge bleiben im Hauptordner.
+- [x] Separater inaktiver Chrome-HTML-Import über Dateiauswahl, Ordnerpfade, Bestätigung vor Ersatz.
+- [ ] Android-Gerätetest: Downloadfortschritt/Datei öffnen/Entfernen und Datei im Explorer noch vorhanden, Update mit vorhandenen Favoriten, verschachtelte Ordner/Neustart und echte Chrome-Exportdatei.
+- [ ] Optional später: Bild-in-Bild für normale Videos nach abgestimmtem Umfang; keine direkte Google-Lesezeichensynchronisation zugesagt.

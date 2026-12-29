@@ -38,7 +38,9 @@ import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
     private static final int BG=0xff020817, PANEL=0xff071a31, BLUE=0xff20bfff, TEXT=0xffeef6ff, MUTED=0xffa4bad0, WARN=0xffffc45d;
-    private static final int FIRST_PICKER_REQUEST=1000;
+    private static final int FIRST_PICKER_REQUEST=1000, BOOKMARK_IMPORT_REQUEST=999;
+    private final ExecutorService bookmarkImportWorker=Executors.newSingleThreadExecutor();
+    private boolean bookmarkImportBusy;
     private final List<Tab> tabs=new ArrayList<>();
     private final ThreadPoolExecutor sourceExecutor=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1));
     private Future<?> sourceJob;
@@ -223,6 +225,7 @@ public final class MainActivity extends Activity {
         menuAction(m,url&&store.isBookmarked(t.url)?"★ Lesezeichen entfernen":"☆ Lesezeichen speichern",url,this::bookmark);
         menuAction(m,"Lesezeichen",true,()->showList(true));
         menuAction(m,"Verlauf",true,()->showList(false));
+        menuAction(m,"Downloads",true,this::showDownloads);
         menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
@@ -773,7 +776,9 @@ public final class MainActivity extends Activity {
     }
     private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);if(requestCode!=fileRequest||fileCallback==null)return;
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==BOOKMARK_IMPORT_REQUEST){if(resultCode==RESULT_OK&&data!=null)readBookmarkImport(data.getData());return;}
+        if(requestCode!=fileRequest||fileCallback==null)return;
         ValueCallback<Uri[]> cb=fileCallback;Tab owner=fileOwner;long capturedEpoch=fileEpoch;fileCallback=null;fileOwner=null;fileRequest=-1;
         if(resultCode!=RESULT_OK||data==null||owner!=active()||owner.web==null||owner.epoch!=capturedEpoch){cb.onReceiveValue(null);return;}
         List<Uri> uris=new ArrayList<>();
@@ -840,16 +845,93 @@ public final class MainActivity extends Activity {
     }
     private void bookmark(){
         Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
-        boolean saved=store.toggleBookmark(t.url,t.title);toast(saved?"Lesezeichen gespeichert.":"Lesezeichen entfernt.");
+        String url=t.url,title=t.title;
+        if(store.isBookmarked(url)){store.removeBookmark(url);toast("Lesezeichen entfernt.");refresh();return;}
+        if(store.read(true).size()>=128){toast("Lesezeichenlimit erreicht. Entferne zuerst einen Eintrag.");return;}
+        chooseFolder("Lesezeichen speichern",folder->{
+            if(store.isBookmarked(url)||store.read(true).size()>=128)return;
+            if(store.toggleBookmark(url,title)){store.moveBookmark(url,folder);toast("Lesezeichen gespeichert.");refresh();}
+        });
+    }
+    private void chooseFolder(String heading,java.util.function.Consumer<String> action){
+        List<String> paths=new ArrayList<>(store.folders());paths.sort(String.CASE_INSENSITIVE_ORDER);paths.add(0,"");
+        String[] labels=new String[paths.size()];for(int i=0;i<paths.size();i++)labels[i]=paths.get(i).isEmpty()?"Hauptordner":paths.get(i);
+        new AlertDialog.Builder(this).setTitle(heading).setItems(labels,(d,i)->action.accept(paths.get(i))).setNegativeButton("Abbrechen",null).show();
     }
     private void showList(boolean bookmarks){
-        List<BrowserStore.Entry> list=store.read(bookmarks);
+        if(bookmarks){showBookmarkFolder("",false);return;}
+        List<BrowserStore.Entry> list=store.read(false);
         String[] labels=new String[list.size()];for(int i=0;i<list.size();i++)labels[i]=list.get(i).label();
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(bookmarks?"Lesezeichen":"Verlauf").setNegativeButton("Schließen",null);
-        if(labels.length==0)builder.setMessage("Noch keine Einträge.");else builder.setItems(labels,(d,i)->navigate(list.get(i).url));
-        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->confirmClearHistory());
-        else if(labels.length>0)builder.setNeutralButton("Entfernen",(d,w)->new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen").setItems(labels,(a,i)->{store.removeBookmark(list.get(i).url);refresh();}).show());
-        builder.show();
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Verlauf").setNegativeButton("Schließen",null).setNeutralButton("Verlauf löschen",(d,w)->confirmClearHistory());
+        if(labels.length==0)builder.setMessage("Noch keine Einträge.");else builder.setItems(labels,(d,i)->navigate(list.get(i).url));builder.show();
+    }
+    private void showBookmarkFolder(String path,boolean imported){
+        List<BrowserStore.Entry> entries=imported?store.imported():store.read(true);
+        List<String> folders=imported?new ArrayList<>():new ArrayList<>(store.folders());
+        if(imported)for(BrowserStore.Entry e:entries)if(!e.folder.isEmpty()&&!folders.contains(e.folder))folders.add(e.folder);
+        List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
+        if(!path.isEmpty()){
+            int slash=path.lastIndexOf('/');String parent=slash<0?"":path.substring(0,slash);
+            labels.add("‹ Übergeordneter Ordner");actions.add(()->showBookmarkFolder(parent,imported));
+        }else if(!imported){
+            labels.add("📁 Importierte Chrome-Favoriten");actions.add(()->showBookmarkFolder("",true));
+        }else{
+            labels.add("‹ Rocky-Favoriten");actions.add(()->showBookmarkFolder("",false));
+            labels.add("Chrome-HTML-Datei importieren");actions.add(this::pickBookmarkImport);
+        }
+        for(String f:BookmarkFolders.children(path,folders)){
+            labels.add("📁 "+f.substring(f.lastIndexOf('/')+1));actions.add(()->showBookmarkFolder(f,imported));
+        }
+        for(BrowserStore.Entry entry:entries)if(entry.folder.equals(path)){
+            labels.add(entry.label());actions.add(()->{
+                if(imported){navigate(entry.url);return;}
+                new AlertDialog.Builder(this).setTitle(entry.title.isEmpty()?entry.url:entry.title)
+                    .setItems(new String[]{"Öffnen","In Ordner verschieben","Entfernen"},(d,i)->{
+                        if(i==0)navigate(entry.url);
+                        else if(i==1)chooseFolder("In Ordner verschieben",folder->{store.moveBookmark(entry.url,folder);showBookmarkFolder(folder,false);});
+                        else new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen?").setMessage(entry.label()).setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(a,b)->{store.removeBookmark(entry.url);refresh();showBookmarkFolder(path,false);}).show();
+                    }).setNegativeButton("Zurück",(d,i)->showBookmarkFolder(path,false)).show();
+            });
+        }
+        String title=(imported?"Chrome-Import":"Rocky-Favoriten")+(path.isEmpty()?"":" / "+path);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title).setNegativeButton("Schließen",null);
+        if(labels.isEmpty())dialog.setMessage("Noch keine Einträge.");else dialog.setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run());
+        if(!imported){dialog.setPositiveButton("Ordner anlegen",(d,i)->newBookmarkFolder(path));
+            if(!path.isEmpty())dialog.setNeutralButton("Leeren Ordner löschen",(d,i)->new AlertDialog.Builder(this).setTitle("Leeren Ordner löschen?").setMessage(path).setNegativeButton("Abbrechen",(a,b)->showBookmarkFolder(path,false)).setPositiveButton("Löschen",(a,b)->{
+                if(!store.deleteEmptyFolder(path)){toast("Nur leere Ordner lassen sich löschen.");showBookmarkFolder(path,false);}
+                else{int slash=path.lastIndexOf('/');showBookmarkFolder(slash<0?"":path.substring(0,slash),false);}
+            }).show());
+        }
+        dialog.show();
+    }
+    private void newBookmarkFolder(String parent){
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Ordnername");name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Neuer Favoritenordner").setView(name).setNegativeButton("Abbrechen",(a,b)->showBookmarkFolder(parent,false)).setPositiveButton("Anlegen",null).create();
+        d.show();d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String n=name.getText().toString();if(!store.addFolder(parent,n)){name.setError("Name ungültig, vorhanden oder Ordnerlimit erreicht.");return;}
+            d.dismiss();showBookmarkFolder(BookmarkFolders.join(parent,n),false);
+        });
+    }
+    private void pickBookmarkImport(){
+        if(bookmarkImportBusy){toast("Ein Import wird bereits gelesen.");return;}
+        try{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");startActivityForResult(intent,BOOKMARK_IMPORT_REQUEST);}
+        catch(Exception e){toast("Dateiauswahl konnte nicht geöffnet werden.");}
+    }
+    private void readBookmarkImport(Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())||bookmarkImportBusy)return;bookmarkImportBusy=true;
+        try{bookmarkImportWorker.submit(()->{
+            try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                if(in==null)throw new IllegalArgumentException();byte[] buf=new byte[8192];int n;
+                while((n=in.read(buf))!=-1){if(out.size()+n>BookmarkFolders.MAX_BYTES)throw new IllegalArgumentException();out.write(buf,0,n);}
+                List<BookmarkFolders.Link> links=BookmarkFolders.parse(out.toString("UTF-8"));
+                runOnUiThread(()->{
+                    bookmarkImportBusy=false;if(destroyed)return;
+                    new AlertDialog.Builder(this).setTitle("Chrome-Favoriten importieren?").setMessage(links.size()+" gültige HTTP(S)-Lesezeichen. Ersetzt nur den bisherigen Chrome-Import. Rocky-Favoriten bleiben unverändert. Kein Google-Login oder Live-Sync.")
+                        .setNegativeButton("Abbrechen",null).setPositiveButton("Importieren",(d,i)->{if(store.replaceImported(links)){toast("Chrome-Favoriten importiert.");showBookmarkFolder("",true);}else toast("Import zu groß; bisherige Favoriten bleiben erhalten.");}).show();
+                });
+            }catch(Exception|StackOverflowError e){runOnUiThread(()->{bookmarkImportBusy=false;if(!destroyed)toast("Kein gültiger Chrome-HTML-Export oder Importlimit erreicht.");});}
+        });}catch(RejectedExecutionException e){bookmarkImportBusy=false;toast("Import nicht verfügbar.");}
     }
     private void developerMenu(){
         Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
@@ -907,6 +989,74 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(outer).setPositiveButton("Schließen",null).create();
         dialog.show();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
+    private String downloadIds(){return getSharedPreferences("rocky-downloads",MODE_PRIVATE).getString("ids","");}
+    private static final class DownloadRow {
+        long id,bytes,total;int status;String title,mime;
+        boolean complete(){return status==DownloadManager.STATUS_SUCCESSFUL;}
+        String detail(android.content.Context context){
+            String state=status==DownloadManager.STATUS_PENDING?"Wartet":status==DownloadManager.STATUS_RUNNING?"Lädt":status==DownloadManager.STATUS_PAUSED?"Pausiert":complete()?"Fertig":status==DownloadManager.STATUS_FAILED?"Fehlgeschlagen":"Nicht mehr verfügbar";
+            int pct=DownloadIndex.percent(bytes,total);
+            return state+(total>0?" · "+android.text.format.Formatter.formatFileSize(context,total):bytes>0?" · "+android.text.format.Formatter.formatFileSize(context,bytes):"")+(pct>=0&&!complete()?" · "+pct+" %":"");
+        }
+    }
+    private List<DownloadRow> queryDownloads(){
+        List<Long> ids=DownloadIndex.read(downloadIds());List<DownloadRow> rows=new ArrayList<>();
+        if(ids.isEmpty())return rows;long[] keys=new long[ids.size()];for(int i=0;i<keys.length;i++)keys[i]=ids.get(i);
+        DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        java.util.Map<Long,DownloadRow> byId=new java.util.HashMap<>();
+        try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(keys))){
+            if(c!=null)while(c.moveToNext()){
+                DownloadRow r=new DownloadRow();r.id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                if(!ids.contains(r.id))continue;
+                r.title=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));r.mime=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
+                r.status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));r.bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));r.total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                byId.put(r.id,r);
+            }
+        }catch(Exception e){toast("Downloadstatus konnte nicht gelesen werden.");return rows;}
+        for(long id:ids){DownloadRow r=byId.get(id);if(r!=null)rows.add(r);else{r=new DownloadRow();r.id=id;r.title="Download nicht mehr verfügbar";r.total=-1;r.bytes=-1;rows.add(r);}}
+        return rows;
+    }
+    private void showDownloads(){
+        LinearLayout body=line(true);body.setPadding(dp(12),dp(8),dp(12),dp(8));
+        body.addView(label("Downloads dieses Browsers ab dieser Version. Dateien bleiben beim Entfernen erhalten.",13,MUTED));
+        EditText search=new EditText(this);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setSingleLine(true);search.setHint("Dateiname suchen");body.addView(search);
+        Spinner filter=new Spinner(this);ArrayAdapter<String> types=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Alle","Videos","Audio","Bilder","Sonstige"});filter.setAdapter(types);body.addView(filter);
+        ListView list=new ListView(this);body.addView(list,new LinearLayout.LayoutParams(-1,Math.max(dp(120),getResources().getDisplayMetrics().heightPixels/3)));
+        List<DownloadRow> all=new ArrayList<>(),visible=new ArrayList<>();
+        Runnable render=()->{
+            visible.clear();List<String> labels=new ArrayList<>();
+            for(DownloadRow row:all)if(DownloadIndex.matches(row.title,row.mime,filter.getSelectedItemPosition(),search.getText().toString())){
+                visible.add(row);labels.add((row.title==null?"Download":row.title)+"\n"+row.detail(this));
+            }
+            list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels));
+        };
+        Runnable reload=()->{all.clear();all.addAll(queryDownloads());render.run();};
+        body.addView(button("Aktualisieren",reload));
+        search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(android.text.Editable e){}});
+        filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> v,View x,int i,long id){render.run();}public void onNothingSelected(AdapterView<?> v){}});
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(body).setNegativeButton("Schließen",null).create();
+        list.setOnItemClickListener((v,row,i,id)->{
+            if(i<0||i>=visible.size())return;DownloadRow selected=visible.get(i);
+            String[] options=selected.complete()?new String[]{"Datei öffnen","Nur aus Liste entfernen"}:new String[]{"Nur aus Liste entfernen"};
+            new AlertDialog.Builder(this).setTitle(selected.title).setItems(options,(a,j)->{
+                if(selected.complete()&&j==0){openDownload(selected.id);return;}
+                new AlertDialog.Builder(this).setTitle("Listeneintrag entfernen?").setMessage("Die Datei bleibt erhalten. Ein laufender Download wird nicht abgebrochen.").setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
+                    getSharedPreferences("rocky-downloads",MODE_PRIVATE).edit().putString("ids",DownloadIndex.remove(downloadIds(),selected.id)).apply();reload.run();
+                }).show();
+            }).show();
+        });
+        dialog.show();reload.run();
+    }
+    private void openDownload(long id){
+        if(!DownloadIndex.read(downloadIds()).contains(id))return;
+        try{
+            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+            Uri uri=dm.getUriForDownloadedFile(id);String mime=dm.getMimeTypeForDownloadedFile(id);
+            if(uri==null||!"content".equals(uri.getScheme())){toast("Datei nicht verfügbar.");return;}
+            Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"application/octet-stream":mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(view,"Datei öffnen"));
+        }catch(Exception e){toast("Datei konnte nicht geöffnet werden.");}
+    }
     private void confirmDownload(String url,String disposition,String mime,long size){
         if(BrowserPolicy.webUri(url)==null){toast("Dieser Downloadtyp wird noch nicht unterstützt.");return;}
         String guessed=URLUtil.guessFileName(url,disposition,mime);
@@ -918,7 +1068,8 @@ public final class MainActivity extends Activity {
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url)).setTitle(name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     if(mime!=null&&!mime.isEmpty())req.setMimeType(mime);
                     if(Build.VERSION.SDK_INT>=29)req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);else req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name);
-                    ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+                    long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+                    getSharedPreferences("rocky-downloads",MODE_PRIVATE).edit().putString("ids",DownloadIndex.add(downloadIds(),id)).apply();
                     toast(Build.VERSION.SDK_INT>=29?"Download gestartet.":"Download im App-Dateiordner gestartet.");
                 }catch(Exception e){toast("Download konnte nicht gestartet werden.");}
             }).show();
@@ -933,7 +1084,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
-        saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
+        saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }
 }
