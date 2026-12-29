@@ -11,7 +11,9 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Dev-Knopf ohne zusätzliche Android-Entwickleroptionen: momentanes DOM, separater GET-Quelltext, Tab-Konsole, Seiteninfo. Paginierter Text, Suche, Kopieren; keine JavaScript-Bridge zu fremden Seiten, kein Remote-Debugging.
 - [x] Sichere Grundregeln: Zertifikate nicht umgehen, kein globaler Mixed-Content-Modus, explizite HTTP-URLs markiert, keine Auto-Weitergabe von WebView-Cookies für Raw Source/Downloads, Kamera/Mikrofon/Standort und weitere WebView-Berechtigungen nicht automatisch erteilen, keine automatischen externen Intent-/file-/content-/javascript:-URLs.
 - [x] 12 lokale JVM-Tests (Navigation, Unicode-Seiten, sichere Dateinamen, lokale HTTP-Quelle, keine Redirectfolge/Medienbody, Größengrenze) und 7 DOM-Mock-Fälle; Java-API-Typprüfung gegen offizielles Android-36.1-SDK. Keine APK-/Geräteprüfung behauptet.
-- [ ] Automatische Dev-CI (JUnit, Node DOM, tatsächlicher Android-Debug-Build, APK-Identität/Signatur/Hashes und Artifact), stabiler Signierschlüssel separat.
+- [x] #2 tatsächlicher Android-Debug-Build erfolgreich, 12 JUnit und sieben DOM-Prüfungen, App-ID, Version, SDK, Debug-Signatur und Prüfsumme geprüft.
+- [x] Folgendes Signing-Paket: separate Release-Job-Bedingungen, vier vom Nutzer in GitHub eingetragene Secrets als einzige Signierquelle, nicht debuggable, Signaturvergleich mit Vorversion und direkter Download als Prerelease auf Development.
+- [ ] Ersten tatsächlichen signierten Dev-Build und Assets/Prüfsummen/Signatur verifizieren.
 - [ ] Echtes Android-Gerät: Start, WebView verfügbar, S22/Razr/Tablet Hoch-/Querformat, Eingabeprüfung, Tabs/Scrollposition, Download/Dateiwahl, HTML5-Vollbild, langsamere Geräte, Seitensuche, DOM/Raw/Console-Ansichten. WebView-Version und Testgerät erfassen, nicht pauschal Chrome-Geschwindigkeit behaupten.
 
 ## 2. Streaming-Spezialisierung

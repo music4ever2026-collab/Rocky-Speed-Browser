@@ -29,7 +29,7 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Entwicklungsstand
 
-Die erste Etappe ist auf `development`. Der reguläre Android-Build wird über GitHub Actions automatisch geprüft; erster Debug-Testbuild ist **keine dauerhaft signierte Release-Version**. Ein Debug-Artefakt kann bei einem späteren Build eine andere Signatur haben. Vor dauerhafter Nutzung wird ein eigenes stabiles Signierverfahren eingerichtet. Main wird erst nach ausdrücklicher Freigabe und tatsächlichem Test aktualisiert.
+Die erste Etappe ist auf `development`. Der Android-Build #2 (0.1.2) wurde erfolgreich als Debug-Test-APK gebaut. Seit dem folgenden Signing-Paket werden erfolgreiche Development-Builds nach den Pflichtprüfungen als **signierte [Test-Releases mit direkter APK](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases)** vorbereitet. Der erste signierte Release-Build und die App-Signaturprüfung stehen noch aus; die bisherige Debug-APK besitzt keine stabile Updateidentität. Eine bereits installierte Debug-APK mit anderer Signatur lässt sich nicht darüber aktualisieren. Main wird erst nach ausdrücklicher Freigabe und tatsächlichem Test aktualisiert.
 
 [Roadmap und Testplan](docs/ROADMAP.md) · [Technische Übergabe](docs/HANDOFF.md)
 

@@ -14,11 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  preview:
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,26 +47,146 @@ jobs:
           assert counts["tests"] >= 12 and counts["failures"] == counts["errors"] == counts["skipped"] == 0, counts
           print("Verified unit test results:",counts)
           PY
-      - name: Build debug preview
+      - name: Build internal pull-request debug preview
+        if: github.event_name == 'pull_request'
         run: |
           gradle --no-daemon :app:assembleDebug -ProckyBuildCode="$GITHUB_RUN_NUMBER"
           cp app/build/outputs/apk/debug/app-debug.apk Rocky-Speed-Browser-debug.apk
-      - name: Verify development APK
-        run: |
-          set -euo pipefail
-          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.1.0"
-          "$tools/apksigner" verify --print-certs Rocky-Speed-Browser-debug.apk
-          "$tools/aapt" dump badging Rocky-Speed-Browser-debug.apk > "$RUNNER_TEMP/rocky-speed-badging.txt"
-          grep -F "package: name='de.firetvstick2k2.rockyspeedbrowser' versionCode='$GITHUB_RUN_NUMBER' versionName='0.1.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/rocky-speed-badging.txt"
-          grep -F "sdkVersion:'26'" "$RUNNER_TEMP/rocky-speed-badging.txt"
-          grep -F "application-label:'Rocky Speed Browser'" "$RUNNER_TEMP/rocky-speed-badging.txt"
           sha256sum Rocky-Speed-Browser-debug.apk > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
         with:
-          name: rocky-speed-browser-debug-${{ github.run_number }}
+          name: rocky-speed-browser-internal-debug-${{ github.run_number }}
           path: |
             Rocky-Speed-Browser-debug.apk
             SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
+
+  signed-preview:
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && github.repository_id == '1513214034' && github.repository_owner == 'music4ever2026-collab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36.1" "build-tools;36.1.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+          cache-read-only: true
+      - name: Verify development release target
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = "1513214034"
+          test "$GITHUB_REPOSITORY_OWNER" = "music4ever2026-collab"
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare temporary release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "::error::Missing ANDROID_KEYSTORE_BASE64"; exit 1; }
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rocky-speed-release.jks"
+          test -s "$RUNNER_TEMP/rocky-speed-release.jks"
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/rocky-speed-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            test -n "${!name}" || { echo "::error::Missing $name"; exit 1; }
+          done
+          gradle --no-daemon --no-configuration-cache :app:assembleRelease -ProckyBuildCode="$GITHUB_RUN_NUMBER"
+          cp app/build/outputs/apk/release/app-release.apk Rocky-Speed-Browser.apk
+      - name: Remove temporary private keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rocky-speed-release.jks"
+      - name: Verify signed package, release status and version
+        run: |
+          set -euo pipefail
+          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.1.0"
+          "$tools/apksigner" verify --print-certs Rocky-Speed-Browser.apk > "$RUNNER_TEMP/rocky-speed-cert.txt"
+          "$tools/aapt" dump badging Rocky-Speed-Browser.apk > "$RUNNER_TEMP/rocky-speed-badging.txt"
+          grep -F "package: name='de.firetvstick2k2.rockyspeedbrowser' versionCode='$GITHUB_RUN_NUMBER' versionName='0.1.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/rocky-speed-badging.txt"
+          grep -F "sdkVersion:'26'" "$RUNNER_TEMP/rocky-speed-badging.txt"
+          grep -F "application-label:'Rocky Speed Browser'" "$RUNNER_TEMP/rocky-speed-badging.txt"
+          if grep -Fq 'application-debuggable' "$RUNNER_TEMP/rocky-speed-badging.txt"; then
+            echo "::error::Debuggable APK is not a signed release preview"; exit 1
+          fi
+          if grep -Fq 'CN=Android Debug' "$RUNNER_TEMP/rocky-speed-cert.txt"; then
+            echo "::error::Debug certificate cannot establish release update identity"; exit 1
+          fi
+          sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/rocky-speed-cert.txt" > SIGNER-SHA256.txt
+          test "$(grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/rocky-speed-cert.txt")" = 1
+          test "$(wc -l < SIGNER-SHA256.txt)" = 1
+          grep -E '^[0-9a-fA-F]{64}$' SIGNER-SHA256.txt
+          sha256sum Rocky-Speed-Browser.apk > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          echo "Verified non-debuggable release APK, versionCode $GITHUB_RUN_NUMBER, minSdk 26."
+      - name: Preserve stable signing certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prior="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft --jq '[.[] | select(.isDraft == false and (.tagName | startswith("rocky-speed-browser-build-")))][0].tagName // empty')"
+          if [ -n "$prior" ]; then
+            mkdir -p "$RUNNER_TEMP/previous-speed-signer"
+            gh release download "$prior" --repo "$GITHUB_REPOSITORY" --pattern SIGNER-SHA256.txt --dir "$RUNNER_TEMP/previous-speed-signer"
+            cmp SIGNER-SHA256.txt "$RUNNER_TEMP/previous-speed-signer/SIGNER-SHA256.txt"
+            echo "Preceding release signing certificate unchanged."
+          else
+            echo "First stable signed preview; establishing certificate identity."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rocky-speed-browser-signed-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            Rocky-Speed-Browser.apk
+            SHA256SUMS.txt
+            SIGNER-SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish direct signed development APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = "1513214034"
+          test "$GITHUB_REPOSITORY_OWNER" = "music4ever2026-collab"
+          test "$GITHUB_REF" = refs/heads/development
+          tag="rocky-speed-browser-build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" Rocky-Speed-Browser.apk SHA256SUMS.txt SIGNER-SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Rocky Speed Browser – Build $GITHUB_RUN_NUMBER" --notes "Signierte Android-Entwicklungsversion (Android 8+). Geräteprüfung steht aus. Ein bereits installierter Debug-Build mit abweichender Signatur kann nicht darüber aktualisiert werden."
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/speed-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$RUNNER_TEMP/speed-tag.json"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          r=json.loads((p/"speed-release.json").read_text())
+          t=json.loads((p/"speed-tag.json").read_text())
+          assert r["prerelease"] and not r["draft"]
+          assert t["object"]["sha"] == os.environ["GITHUB_SHA"]
+          names={"Rocky-Speed-Browser.apk","SHA256SUMS.txt","SIGNER-SHA256.txt"}
+          assert {a["name"] for a in r["assets"]} == names
+          for a in r["assets"]:
+              f=pathlib.Path(a["name"])
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              assert a["size"]==f.stat().st_size and a["digest"]=="sha256:"+h
+              print("Verified direct release asset:",a["name"],a["digest"])
+          PY
