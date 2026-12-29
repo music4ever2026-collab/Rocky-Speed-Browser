@@ -1,0 +1,503 @@
+package de.firetvstick2k2.rockyspeedbrowser;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.*;
+import android.widget.*;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
+
+public final class MainActivity extends Activity {
+    private static final int BG=0xff020817, PANEL=0xff071a31, BLUE=0xff20bfff, TEXT=0xffeef6ff, MUTED=0xffa4bad0, WARN=0xffffc45d;
+    private static final int FIRST_PICKER_REQUEST=1000;
+    private final List<Tab> tabs=new ArrayList<>();
+    private final ThreadPoolExecutor sourceExecutor=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1));
+    private Future<?> sourceJob;
+    private long sourceGeneration;
+    private int selected=-1, nextId=1;
+    private FrameLayout root, webHost;
+    private LinearLayout chrome,tabStrip,findBar;
+    private EditText findText;
+    private TextView findCount;
+    private EditText address;
+    private TextView status;
+    private ProgressBar progress;
+    private Button back,forward,reload,star;
+    private BrowserStore store;
+    private String domScript="";
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCallback;
+    private int oldSystemUi;
+    private boolean oldFullscreen,oldKeepScreen;
+    private ValueCallback<Uri[]> fileCallback;
+    private Tab fileOwner;
+    private long fileEpoch;
+    private int nextPickerRequest=FIRST_PICKER_REQUEST, fileRequest=-1;
+    private boolean destroyed,foreground;
+
+    private final class Tab {
+        final int id=nextId++;
+        WebView web;
+        String url="",title="Neuer Tab";
+        long epoch;
+        boolean desktop,loading,finished,failed;
+        int progress;
+        final ArrayDeque<String> console=new ArrayDeque<>();
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        // Built-in local Developer Tools need no system developer/debug flag.
+        WebView.setWebContentsDebuggingEnabled(false);
+        store=new BrowserStore(this);
+        try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
+            domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
+        }catch(Exception ignored){}
+        createUi();
+        addTab(false);
+        openIncoming(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openIncoming(intent);}
+    private void openIncoming(Intent intent) {
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        String url=intent.getDataString();if(BrowserPolicy.webUri(url)==null)return;
+        if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht.");return;}addTab(true);}
+        navigate(url);
+    }
+    private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
+    private GradientDrawable box(int color,int stroke){
+        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(9));d.setStroke(dp(1),stroke);return d;
+    }
+    private Button button(String text,Runnable action){
+        Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(TEXT);b.setTextSize(14);
+        b.setMinHeight(dp(48));b.setMinimumWidth(dp(48));b.setPadding(dp(13),0,dp(13),0);b.setBackground(box(PANEL,BLUE));
+        b.setOnClickListener(v->action.run());return b;
+    }
+    private TextView label(String t,int size,int color){
+        TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;
+    }
+    private LinearLayout line(boolean vertical){
+        LinearLayout l=new LinearLayout(this);l.setOrientation(vertical?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);return l;
+    }
+    private void addAction(LinearLayout row,Button b){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48));
+        lp.setMargins(0,0,dp(5),0);row.addView(b,lp);
+    }
+    private HorizontalScrollView horizontal(LinearLayout row){
+        HorizontalScrollView s=new HorizontalScrollView(this);s.setHorizontalScrollBarEnabled(false);
+        s.setFillViewport(false);s.addView(row,new HorizontalScrollView.LayoutParams(-2,-2));return s;
+    }
+    private void createUi(){
+        root=new FrameLayout(this);root.setBackgroundColor(BG);
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            if(customView!=null){v.setPadding(0,0,0,0);return insets;}
+            if(Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(i.left,i.top,i.right,i.bottom);
+            }else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout layout=line(true);root.addView(layout,new FrameLayout.LayoutParams(-1,-1));
+        chrome=line(true);chrome.setPadding(dp(8),dp(5),dp(8),dp(4));layout.addView(chrome,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout header=line(false);header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand=label("ROCKY SPEED",17,BLUE);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        addAction(header,button("+ Tab",()->addTab(true)));
+        addAction(header,button("</> Dev",this::developerMenu));
+        chrome.addView(header);
+        LinearLayout input=line(false);input.setGravity(Gravity.CENTER_VERTICAL);
+        address=new EditText(this);address.setTextColor(TEXT);address.setHintTextColor(MUTED);address.setTextSize(15);
+        address.setHint("Adresse oder Suche");address.setSingleLine(true);address.setSelectAllOnFocus(true);
+        address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);address.setPadding(dp(12),0,dp(10),0);address.setBackground(box(PANEL,BLUE));
+        address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){submitAddress();return true;}return false;});
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,dp(49),1);ip.rightMargin=dp(5);input.addView(address,ip);
+        addAction(input,button("Los",this::submitAddress));chrome.addView(input);
+        LinearLayout controls=line(false);controls.setPadding(0,dp(5),0,0);
+        back=button("‹",()->{Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack())t.web.goBack();});
+        back.setContentDescription("Zurück");addAction(controls,back);
+        forward=button("›",()->{Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoForward())t.web.goForward();});
+        forward.setContentDescription("Vorwärts");addAction(controls,forward);
+        reload=button("Neu laden",()->{Tab t=active();if(t!=null&&t.web!=null){if(t.loading){cancelSource();cancelFile();t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}else t.web.reload();}});
+        addAction(controls,reload);
+        star=button("☆",this::bookmark);star.setContentDescription("Lesezeichen umschalten");addAction(controls,star);
+        addAction(controls,button("Lesezeichen",()->showList(true)));
+        addAction(controls,button("Verlauf",()->showList(false)));
+        addAction(controls,button("Desktop",this::toggleDesktop));
+        addAction(controls,button("Seitensuche",this::showFind));
+        addAction(controls,button("Teilen",this::sharePage));
+        addAction(controls,button("Start",this::home));
+        addAction(controls,button("Tabs",this::tabMenu));
+        chrome.addView(horizontal(controls));
+        findBar=line(false);findBar.setGravity(Gravity.CENTER_VERTICAL);findBar.setPadding(0,dp(4),0,0);
+        findText=new EditText(this);findText.setSingleLine(true);findText.setTextSize(14);findText.setTextColor(TEXT);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
+        findText.setInputType(InputType.TYPE_CLASS_TEXT);findText.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        findBar.addView(findText,new LinearLayout.LayoutParams(0,dp(48),1));
+        findText.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){runFind();return true;}return false;});
+        addAction(findBar,button("Go",this::runFind));
+        addAction(findBar,button("‹",()->findNext(false)));
+        addAction(findBar,button("›",()->findNext(true)));
+        findCount=label("",11,BLUE);findBar.addView(findCount);addAction(findBar,button("×",this::closeFind));
+        chrome.addView(findBar);findBar.setVisibility(View.GONE);
+        tabStrip=line(false);tabStrip.setPadding(0,dp(5),0,0);chrome.addView(horizontal(tabStrip));
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
+        chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
+        status=label("",12,MUTED);status.setSingleLine(true);chrome.addView(status);
+        webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);layout.addView(webHost,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);root.requestApplyInsets();
+    }
+    private Tab active(){return selected>=0&&selected<tabs.size()?tabs.get(selected):null;}
+    private boolean live(Tab t, WebView w){return !destroyed&&tabs.contains(t)&&t.web==w;}
+    private void cancelSource(){
+        ++sourceGeneration;
+        if(sourceJob!=null){sourceJob.cancel(true);sourceJob=null;}
+        sourceExecutor.purge();
+    }
+    private void addTab(boolean select){
+        if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal sechs Tabs in der Testversion.");return;}
+        Tab t=new Tab();tabs.add(t);
+        if(select||selected<0)switchTab(tabs.size()-1);else refresh();
+    }
+    private void switchTab(int index){
+        if(index<0||index>=tabs.size())return;
+        hideCustom();cancelSource();cancelFile();closeFind();
+        Tab old=active();if(old!=null&&old.web!=null)old.web.onPause();
+        webHost.removeAllViews();selected=index;
+        Tab t=active();
+        if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));t.web.onResume();}
+        else showHome();
+        address.clearFocus();address.setText(t.url);refresh();
+    }
+    private void closeTab(int index){
+        if(index<0||index>=tabs.size())return;
+        Tab old=tabs.get(index);boolean wasActive=old==active();
+        if(wasActive){hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();}
+        tabs.remove(index);dispose(old);
+        if(tabs.isEmpty()){selected=-1;addTab(false);}
+        else if(wasActive){selected=-1;switchTab(Math.min(index,tabs.size()-1));}
+        else {if(index<selected)selected--;refresh();}
+    }
+    private void dispose(Tab t){
+        if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
+        detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
+    }
+    private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
+    private void showHome(){
+        LinearLayout h=line(true);h.setGravity(Gravity.CENTER);h.setPadding(dp(16),dp(16),dp(16),dp(16));
+        TextView name=label("ROCKY SPEED BROWSER",24,BLUE);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);name.setGravity(Gravity.CENTER);
+        h.addView(name);TextView desc=label("Web · Streaming · Development",15,MUTED);desc.setGravity(Gravity.CENTER);h.addView(desc);
+        Button search=button("Adresse eingeben",()->{address.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);});
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(48));p.topMargin=dp(20);h.addView(search,p);
+        webHost.addView(h,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void home(){
+        Tab t=active();if(t==null)return;hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();dispose(t);
+        t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.desktop=false;
+        showHome();address.clearFocus();address.setText("");refresh();
+    }
+    private void submitAddress(){
+        String resolved=BrowserPolicy.address(address.getText().toString());
+        if(resolved==null){toast("Ungültige Adresse oder nicht unterstütztes Protokoll.");return;}
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+        address.clearFocus();navigate(resolved);
+    }
+    private void navigate(String url){
+        Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
+        hideCustom();cancelSource();cancelFile();closeFind();t.epoch++;t.url=url;t.loading=true;t.finished=false;t.failed=false;t.console.clear();
+        if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
+            catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
+        address.clearFocus();address.setText(url);t.web.loadUrl(url);refresh();
+    }
+    @SuppressWarnings("deprecation") private WebView createWeb(Tab t){
+        WebView w=new WebView(this);w.setBackgroundColor(Color.BLACK);
+        WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSafeBrowsingEnabled(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);
+        s.setMediaPlaybackRequiresUserGesture(true);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
+        s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
+        w.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
+                if(BrowserPolicy.webUri(req.getUrl().toString())==null){if(req.isForMainFrame()&&t==active())toast("Externes Protokoll nicht automatisch geöffnet.");return true;}
+                return false;
+            }
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
+                if(!live(t,v))return;t.epoch++;t.url=url==null?"":url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;
+                if(t==active()){cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
+            }
+            @Override public void onPageFinished(WebView v,String url){
+                if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
+                t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
+                if(t.finished&&BrowserPolicy.webUri(url)!=null)store.history(url,t.title);
+                if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
+            }
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
+                h.cancel();if(live(t,v)){t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
+            }
+            @Override public void onReceivedError(WebView v,WebResourceRequest q,WebResourceError e){
+                if(live(t,v)&&q.isForMainFrame()){t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+e.getErrorCode()+").",true);}}
+            }
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest q,WebResourceResponse res){
+                if(live(t,v)&&q.isForMainFrame()&&t==active())updateStatus("HTTP "+res.getStatusCode(),true);
+            }
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+                if(live(t,v)){t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
+                    if(t==active()){hideCustom();cancelSource();cancelFile();}
+                    detach(v);v.destroy();
+                    if(t==active()){webHost.removeAllViews();showHome();refresh();updateStatus("WebView beendet. Seite bei Bedarf neu öffnen.",true);}}
+                return true;
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient(){
+            @Override public void onProgressChanged(WebView v,int p){if(live(t,v)){t.progress=p;if(t==active())progress.setProgress(p);}}
+            @Override public void onReceivedTitle(WebView v,String title){if(live(t,v)&&title!=null){t.title=title;if(t==active())refreshTabs();}}
+            @Override public boolean onConsoleMessage(ConsoleMessage m){
+                if(t.web!=null&&tabs.contains(t)){
+                    if(t.console.size()>=BrowserPolicy.MAX_CONSOLE)t.console.removeFirst();
+                    String msg=m.message()==null?"":m.message(),source=m.sourceId()==null?"":m.sourceId();
+                    t.console.addLast(m.messageLevel()+" "+source.substring(0,Math.min(160,source.length()))+":"+m.lineNumber()+"\n"+msg.substring(0,Math.min(1024,msg.length())));
+                }return true;
+            }
+            @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
+            @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
+            @Override public void onShowCustomView(View view,CustomViewCallback cb){
+                if(t!=active()||customView!=null||destroyed){cb.onCustomViewHidden();return;}
+                customView=view;customCallback=cb;detach(view);
+                oldSystemUi=getWindow().getDecorView().getSystemUiVisibility();
+                int flags=getWindow().getAttributes().flags;oldFullscreen=(flags&WindowManager.LayoutParams.FLAG_FULLSCREEN)!=0;oldKeepScreen=(flags&WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0;
+                root.addView(view,new FrameLayout.LayoutParams(-1,-1));view.setBackgroundColor(Color.BLACK);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                root.requestApplyInsets();
+            }
+            @Override public void onHideCustomView(){hideCustom();}
+            @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
+                cancelFile();if(t!=active()||!live(t,view)||nextPickerRequest>=65535||
+                    params.getMode()==FileChooserParams.MODE_SAVE){callback.onReceiveValue(null);return true;}
+                fileCallback=callback;fileOwner=t;fileEpoch=t.epoch;fileRequest=nextPickerRequest++;
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("*/*");pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
+                List<String> types=new ArrayList<>();String[] accepted=params.getAcceptTypes();
+                if(accepted!=null)for(String type:accepted)if(type!=null&&type.matches("[a-zA-Z0-9.+-]+/[a-zA-Z0-9.*+-]+"))types.add(type);
+                if(types.size()==1)pick.setType(types.get(0));else if(!types.isEmpty())pick.putExtra(Intent.EXTRA_MIME_TYPES,types.toArray(new String[0]));
+                try{startActivityForResult(pick,fileRequest);}catch(Exception e){cancelFile();toast("Dateiauswahl nicht verfügbar.");}return true;
+            }
+        });
+        w.setFindListener((ordinal,count,done)->{
+            if(t==active()&&t.web==w&&findBar.getVisibility()==View.VISIBLE)
+                findCount.setText(count>0?(ordinal+1)+"/"+count:"0");
+        });
+        w.setDownloadListener((url,ua,disposition,mime,size)->{if(t==active()&&live(t,w))confirmDownload(url,disposition,mime,size);});
+        w.setOnLongClickListener(v->{
+            WebView.HitTestResult hit=w.getHitTestResult();
+            if(hit==null||(hit.getType()!=WebView.HitTestResult.SRC_ANCHOR_TYPE&&hit.getType()!=WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE))return false;
+            String url=hit.getExtra();if(BrowserPolicy.webUri(url)==null)return false;
+            new AlertDialog.Builder(this).setTitle("Link").setItems(new String[]{"In neuem Tab öffnen","Link kopieren"},(d,which)->{
+                if(which==0){if(tabs.size()<BrowserPolicy.MAX_TABS){addTab(true);navigate(url);}else toast("Tablimit erreicht.");}else copy(url);
+            }).show();return true;
+        });
+        return w;
+    }
+    private void hideCustom(){
+        if(customView==null)return;View v=customView;WebChromeClient.CustomViewCallback cb=customCallback;
+        customView=null;customCallback=null;detach(v);
+        if(!oldFullscreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if(!oldKeepScreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(oldSystemUi);root.requestApplyInsets();
+        if(cb!=null)cb.onCustomViewHidden();
+    }
+    private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);if(requestCode!=fileRequest||fileCallback==null)return;
+        ValueCallback<Uri[]> cb=fileCallback;Tab owner=fileOwner;long capturedEpoch=fileEpoch;fileCallback=null;fileOwner=null;fileRequest=-1;
+        if(resultCode!=RESULT_OK||data==null||owner!=active()||owner.web==null||owner.epoch!=capturedEpoch){cb.onReceiveValue(null);return;}
+        List<Uri> uris=new ArrayList<>();
+        ClipData clip=data.getClipData();
+        if(clip!=null&&clip.getItemCount()<=16){for(int i=0;i<clip.getItemCount();i++){Uri u=clip.getItemAt(i).getUri();if(u!=null&&"content".equals(u.getScheme()))uris.add(u);}}
+        else if(clip==null&&data.getData()!=null&&"content".equals(data.getData().getScheme()))uris.add(data.getData());
+        cb.onReceiveValue(uris.isEmpty()?null:uris.toArray(new Uri[0]));
+    }
+    private void refresh(){
+        Tab t=active();if(t==null)return;
+        back.setEnabled(t.web!=null&&t.web.canGoBack());forward.setEnabled(t.web!=null&&t.web.canGoForward());
+        reload.setEnabled(t.web!=null);reload.setText(t.loading?"Stopp":"Neu laden");star.setText(store.isBookmarked(t.url)?"★":"☆");
+        progress.setVisibility(t.loading?View.VISIBLE:View.INVISIBLE);progress.setProgress(t.progress);
+        String msg=t.failed?"Seite nicht vollständig geladen":t.loading?"Lädt …":BrowserPolicy.webUri(t.url)==null?"Bereit":BrowserPolicy.isHttp(t.url)?"HTTP · unverschlüsselt":"HTTPS";
+        updateStatus(msg,t.failed||BrowserPolicy.isHttp(t.url));refreshTabs();
+    }
+    private void updateStatus(String msg,boolean warning){status.setText(msg);status.setTextColor(warning?WARN:MUTED);}
+    private void refreshTabs(){
+        tabStrip.removeAllViews();
+        for(int i=0;i<tabs.size();i++){final int index=i;Tab t=tabs.get(i);String title=t.title==null?"Tab":t.title;
+            if(title.length()>24)title=title.substring(0,23)+"…";
+            Button b=button((i==selected?"● ":"")+title,()->switchTab(index));b.setTextColor(i==selected?BLUE:TEXT);addAction(tabStrip,b);}
+    }
+    private void tabMenu(){
+        String[] entries=new String[tabs.size()*2];
+        for(int i=0;i<tabs.size();i++){entries[i*2]="Öffnen: "+tabs.get(i).title;entries[i*2+1]="Schließen: "+tabs.get(i).title;}
+        new AlertDialog.Builder(this).setTitle("Tabs").setItems(entries,(d,i)->{if(i%2==0)switchTab(i/2);else closeTab(i/2);}).show();
+    }
+    private void showFind(){
+        Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
+        findBar.setVisibility(View.VISIBLE);findText.requestFocus();
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(findText,InputMethodManager.SHOW_IMPLICIT);
+    }
+    private void runFind(){
+        Tab t=active();if(t==null||t.web==null)return;
+        String q=findText.getText().toString();
+        if(q.length()>256){toast("Suchbegriff zu lang.");return;}
+        if(q.isEmpty()){t.web.clearMatches();findCount.setText("");return;}
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(findText.getWindowToken(),0);
+        t.web.findAllAsync(q);findText.clearFocus();
+    }
+    private void findNext(boolean forward){
+        Tab t=active();if(t!=null&&t.web!=null)t.web.findNext(forward);
+    }
+    private void closeFind(){
+        if(findBar==null||findBar.getVisibility()!=View.VISIBLE)return;
+        Tab t=active();if(t!=null&&t.web!=null)t.web.clearMatches();
+        findBar.setVisibility(View.GONE);findText.setText("");findCount.setText("");
+    }
+    private void sharePage(){
+        Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
+        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,t.url);
+        startActivity(Intent.createChooser(send,"Adresse teilen"));
+    }
+    private void toggleDesktop(){
+        Tab t=active();if(t==null||t.web==null)return;t.desktop=!t.desktop;
+        WebSettings s=t.web.getSettings();String original=WebSettings.getDefaultUserAgent(this);
+        // Use the existing engine version; do not advertise a made-up modern Chrome version.
+        String desktop=original.replaceAll("\\([^)]*Android[^)]*\\)","(X11; Linux x86_64)").replace(" Mobile","").replace("; wv","");
+        s.setUserAgentString(t.desktop?desktop:original);t.web.reload();toast(t.desktop?"Desktopmodus":"Mobilmodus");
+    }
+    private void bookmark(){
+        Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
+        boolean saved=store.toggleBookmark(t.url,t.title);star.setText(saved?"★":"☆");toast(saved?"Lesezeichen gespeichert.":"Lesezeichen entfernt.");
+    }
+    private void showList(boolean bookmarks){
+        List<BrowserStore.Entry> list=store.read(bookmarks);
+        String[] labels=new String[list.size()];for(int i=0;i<list.size();i++)labels[i]=list.get(i).label();
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(bookmarks?"Lesezeichen":"Verlauf").setNegativeButton("Schließen",null);
+        if(labels.length==0)builder.setMessage("Noch keine Einträge.");else builder.setItems(labels,(d,i)->navigate(list.get(i).url));
+        if(!bookmarks)builder.setNeutralButton("Verlauf löschen",(d,w)->new AlertDialog.Builder(this).setMessage("Nur Rocky Speed Browser Verlauf löschen? Cookies und WebView-Sitedaten bleiben erhalten.").setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(a,b)->{store.clearHistory();toast("Verlauf gelöscht.");}).show());
+        else if(labels.length>0)builder.setNeutralButton("Entfernen",(d,w)->new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen").setItems(labels,(a,i)->{store.removeBookmark(list.get(i).url);refresh();}).show());
+        builder.show();
+    }
+    private void developerMenu(){
+        Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
+        new AlertDialog.Builder(this).setTitle("Developer Tools").setItems(new String[]{"Aktuelles DOM ansehen","HTML-Quelltext (neuer GET)","JavaScript-Konsole","Seiteninfo"},(d,i)->{
+            if(t!=active()||!tabs.contains(t)||t.web==null)return;
+            if(i==0)readDom(t);else if(i==1)confirmSource(t);else if(i==2)showText("Konsole (nur lokal)",String.join("\n\n",t.console),"Bis zu 100 lokale Tab-Meldungen seit Navigationsstart (inkl. Frames)",false);else showText("Seiteninfo",t.url+"\n\nTitel: "+t.title+"\n\nUser-Agent: "+t.web.getSettings().getUserAgentString(),"WebView · "+(BrowserPolicy.isHttp(t.url)?"HTTP unverschlüsselt":"HTTPS"),false);
+        }).show();
+    }
+    private void readDom(Tab t){
+        if(!t.finished||BrowserPolicy.webUri(t.url)==null||domScript.isEmpty()){toast("Warte, bis die Seite vollständig geladen ist.");return;}
+        final long epoch=t.epoch;final WebView w=t.web;final String url=t.url;
+        w.evaluateJavascript(domScript,raw->{
+            if(!foreground||!live(t,w)||t!=active()||epoch!=t.epoch||!url.equals(t.url))return;
+            try{
+                if(raw==null||raw.length()>8*BrowserPolicy.MAX_SOURCE_BYTES+16384)throw new IllegalArgumentException();
+                Object outer=new JSONTokener(raw).nextValue();if(!(outer instanceof String))throw new IllegalArgumentException();
+                JSONObject o=new JSONObject((String)outer);String html=o.getString("html");
+                if(html.length()>BrowserPolicy.MAX_SOURCE_BYTES)throw new IllegalArgumentException();
+                boolean cut=o.getBoolean("truncated");if(!html.isEmpty()&&Character.isHighSurrogate(html.charAt(html.length()-1))){html=html.substring(0,html.length()-1);cut=true;}
+                showText("Aktuelles DOM",html,"Live-DOM, nicht ursprüngliche Serverantwort",cut);
+            }catch(Exception e){toast("DOM konnte nicht gelesen werden.");}
+        });
+    }
+    private void confirmSource(Tab t){
+        if(!t.finished||BrowserPolicy.webUri(t.url)==null){toast("Warte, bis die Seite vollständig geladen ist.");return;}
+        final String url=t.url;final long epoch=t.epoch;
+        new AlertDialog.Builder(this).setTitle("HTML-Quelltext").setMessage("Ruft diese Adresse ausdrücklich erneut als GET ab. Keine WebView-Cookies werden kopiert. Die Serverantwort kann vom aktuell sichtbaren DOM abweichen.\n\n"+url)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Abrufen",(d,w)->{
+                if(t!=active()||epoch!=t.epoch)return;
+                cancelSource();long request=sourceGeneration;updateStatus("Quelltext wird separat abgerufen …",false);
+                try {sourceJob=sourceExecutor.submit(()->{
+                    try{SourceFetcher.Result result=SourceFetcher.fetch(url);
+                        runOnUiThread(()->{if(foreground&&!destroyed&&request==sourceGeneration&&t==active()&&epoch==t.epoch){refresh();showText("Server-Quelltext",result.text,result.detail+" · neuer GET, nicht Live-DOM",result.truncated);}});
+                    }catch(Exception e){runOnUiThread(()->{if(foreground&&!destroyed&&request==sourceGeneration&&t==active()&&epoch==t.epoch){refresh();toast("Quelltextabruf fehlgeschlagen: "+e.getClass().getSimpleName());}});}
+                });}catch(RejectedExecutionException busy){refresh();toast("Quelltextabruf beschäftigt. Bitte kurz warten.");}
+            }).show();
+    }
+    private void showText(String title,String content,String detail,boolean truncated){
+        // Native TextViews only; the captured HTML is never executed or loaded into another WebView.
+        LinearLayout body=line(true);body.setPadding(dp(10),dp(6),dp(10),dp(6));
+        TextView meta=label(detail+(truncated?" · gekürzter Auszug":""),13,MUTED);body.addView(meta);
+        EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(14);search.setHint("Im Inhalt suchen");body.addView(search);
+        TextView counter=label("",12,BLUE);body.addView(counter);
+        ScrollView scroll=new ScrollView(this);TextView code=label("",12,TEXT);code.setTypeface(Typeface.MONOSPACE);code.setTextIsSelectable(true);
+        code.setPadding(dp(5),dp(5),dp(5),dp(5));scroll.addView(code,new ScrollView.LayoutParams(-1,-2));
+        int height=Math.max(dp(90),Math.min(dp(360),getResources().getDisplayMetrics().heightPixels/3));
+        final int[] page={0},found={0};Runnable refreshPage=()->{code.setText(BrowserPolicy.page(content,page[0]));counter.setText("Seite "+(page[0]+1)+"/"+BrowserPolicy.pageCount(content)+" · "+content.length()+" Zeichen");scroll.scrollTo(0,0);};
+        LinearLayout bar=line(false);
+        addAction(bar,button("‹",()->{if(page[0]>0)page[0]--;refreshPage.run();}));
+        addAction(bar,button("›",()->{if(page[0]+1<BrowserPolicy.pageCount(content))page[0]++;refreshPage.run();}));
+        addAction(bar,button("Suchen",()->{String q=search.getText().toString();if(q.isEmpty())return;int i=content.indexOf(q,found[0]);if(i<0)i=content.indexOf(q);if(i<0){toast("Nicht gefunden.");return;}found[0]=i+q.length();page[0]=Math.min(i/BrowserPolicy.PAGE_CHARS,BrowserPolicy.pageCount(content)-1);refreshPage.run();}));
+        addAction(bar,button("Seite kopieren",()->copy(BrowserPolicy.page(content,page[0]))));body.addView(horizontal(bar));body.addView(scroll,new LinearLayout.LayoutParams(-1,height));refreshPage.run();
+        ScrollView outer=new ScrollView(this);outer.addView(body);
+        scroll.setOnTouchListener((v,e)->{v.getParent().requestDisallowInterceptTouchEvent(true);return false;});
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(outer).setPositiveButton("Schließen",null).create();
+        dialog.show();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+    private void confirmDownload(String url,String disposition,String mime,long size){
+        if(BrowserPolicy.webUri(url)==null){toast("Dieser Downloadtyp wird noch nicht unterstützt.");return;}
+        String guessed=URLUtil.guessFileName(url,disposition,mime);
+        String name=System.currentTimeMillis()+"-"+BrowserPolicy.safeFilename(guessed);
+        String detail=BrowserPolicy.isHttp(url)?"\nHTTP ist unverschlüsselt.":"";
+        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(name+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Download",(d,w)->{
+                try{
+                    DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url)).setTitle(name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    if(mime!=null&&!mime.isEmpty())req.setMimeType(mime);
+                    if(Build.VERSION.SDK_INT>=29)req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);else req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name);
+                    ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+                    toast(Build.VERSION.SDK_INT>=29?"Download gestartet.":"Download im App-Dateiordner gestartet.");
+                }catch(Exception e){toast("Download konnte nicht gestartet werden.");}
+            }).show();
+    }
+    private void copy(String text){((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Rocky Speed Browser",text));toast("Kopiert.");}
+    private void toast(String text){if(!destroyed)Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
+    @Override public void onBackPressed(){
+        if(customView!=null){hideCustom();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){t.web.goBack();return;}
+        if(tabs.size()>1){closeTab(selected);return;}super.onBackPressed();
+    }
+    @Override protected void onPause(){foreground=false;cancelSource();Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
+    @Override protected void onDestroy(){
+        destroyed=true;cancelSource();sourceExecutor.shutdownNow();cancelFile();hideCustom();
+        for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
+    }
+}

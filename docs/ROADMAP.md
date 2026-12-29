@@ -1,0 +1,37 @@
+# Rocky Speed Browser – Funktionsfahrplan
+
+Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für Streaming und Web-Entwicklung. Native Bedienoberfläche (Dark Navy / Neonblau, auch auf kleinen Tablets), Chromium-WebView für vorhandene moderne Webstandards. Chrome ist die Bedienungsreferenz, **keine zugesicherte Funktionsparität oder Geschwindigkeitsmessung**. Funktionen werden in Etappen umgesetzt und auf echten Geräten geprüft.
+
+## 1. Browser-Fundament · Dezember 2026
+- [x] Eigenes Repository, eigener Entwicklungsbranch und eigene Android-Paket-ID. RMC und Rocky Browser TV unverändert.
+- [x] Native Hauptansicht, HTTPS-first Adresse/Suche, HTTP sichtbar unverschlüsselt, Navigation, Neu laden/Stopp.
+- [x] Maximal sechs echte WebView-Tabs (leere Tabs erst bei Navigation), kein Hintergrund-Prefetch; Tabwechsel, Tab schließen, expliziter langer Linkdruck: neuer Tab/Kopieren, Renderer-Ausfall auffangen ohne automatisches Reload.
+- [x] Lokale Lesezeichen (128), Verlauf (200), Verlauf löschen separat von Cookies; einfache Seitensuche mit Trefferzahl und vor/zurück, Teilen via Android-Chooser. Desktopmodus pro Tab. Keine Suchanfragen bei bloßem Tippen; keine Cloud-Synchronisierung.
+- [x] HTML5-Video-Vollbild, keine erzwungene Orientierung, Rückweg, Display bleibt im Vollbild aktiv. Datei-Auswahl über Android-Chooser nur auf ausdrückliche Auswahl; explizite Downloadbestätigung (normale HTTP(S)-URLs, keine kopierten WebView-Anmeldedaten; keine Blob-Downloads in diesem Paket).
+- [x] Dev-Knopf ohne zusätzliche Android-Entwickleroptionen: momentanes DOM, separater GET-Quelltext, Tab-Konsole, Seiteninfo. Paginierter Text, Suche, Kopieren; keine JavaScript-Bridge zu fremden Seiten, kein Remote-Debugging.
+- [x] Sichere Grundregeln: Zertifikate nicht umgehen, kein globaler Mixed-Content-Modus, explizite HTTP-URLs markiert, keine Auto-Weitergabe von WebView-Cookies für Raw Source/Downloads, Kamera/Mikrofon/Standort und weitere WebView-Berechtigungen nicht automatisch erteilen, keine automatischen externen Intent-/file-/content-/javascript:-URLs.
+- [x] 12 lokale JVM-Tests (Navigation, Unicode-Seiten, sichere Dateinamen, lokale HTTP-Quelle, keine Redirectfolge/Medienbody, Größengrenze) und 7 DOM-Mock-Fälle; Java-API-Typprüfung gegen offizielles Android-36.1-SDK. Keine APK-/Geräteprüfung behauptet.
+- [ ] Automatische Dev-CI (JUnit, Node DOM, tatsächlicher Android-Debug-Build, APK-Identität/Signatur/Hashes und Artifact), stabiler Signierschlüssel separat.
+- [ ] Echtes Android-Gerät: Start, WebView verfügbar, S22/Razr/Tablet Hoch-/Querformat, Eingabeprüfung, Tabs/Scrollposition, Download/Dateiwahl, HTML5-Vollbild, langsamere Geräte, Seitensuche, DOM/Raw/Console-Ansichten. WebView-Version und Testgerät erfassen, nicht pauschal Chrome-Geschwindigkeit behaupten.
+
+## 2. Streaming-Spezialisierung
+- [ ] Native Wiedergabe direkter, vom Nutzer ausgewählter MP4/HLS/DASH-/Audio-URLs mit bewährter Media3-Basis; separates Medienfenster, systemüblicher Tonfokus, Wiedergabefortsetzung, 4:3/16:9/Fit/Zoom, tatsächlich verfügbare Qualität/Codec.
+- [ ] Sichtbare Medienerkennung für die gerade geöffnete Seite mit klarer Origin-/MIME-/Typangabe, nur ausdrücklich gewählte zulässige Medien, keine geschützten Inhalte extrahieren, keine DRM-/Paywall-/Anmeldeumgehung. Legitime DRM-Wiedergabe nur soweit die offizielle WebView/der Anbieter sie unterstützt; keine erfundene Unterstützung.
+- [ ] Bild-in-Bild nur für unterstützte Medien/Android-Versionen, sicheres Fullscreen-/Back-Verhalten, Hintergrundwiedergabe auf ausdrücklichen Nutzerwunsch, Medienbenachrichtigung.
+- [ ] Downloadverwaltung (Status, Pause/Abbruch soweit Android unterstützt, Verlauf, Datei öffnen über Systemchooser); bewusstes Speichern, keine automatischen Medien-Downloads. Import/Export und externe Player nur nach Nutzeraktion.
+- [ ] Messbare Performance: kalter/warm gestarteter Browser, Zeit bis erste Seite, Speicher pro Tab, Video-Frames/CPU und Akku auf realem Smartphone/Tablet. Tab-Suspendierung und Wiederherstellung nur nach belastbaren Tests.
+
+## 3. Development-Cockpit
+- [x] Stets erreichbarer lokaler Dev-Knopf, DOM- und separater Quelltext klar unterscheidbar, echte Konsolenmeldungen, beschränkte Textsuche und Kopieren.
+- [ ] Syntaxfarben, Zeilennummern, Suche mit Trefferposition/-Markierung, expliziter TXT-/HTML-Export über Dokumentauswahl und Warnung, dass Seitentext private Inhalte enthalten kann.
+- [ ] DOM-Baum, Elementinspektor, CSS-/Layout-Informationen und gezielte Ansicht von Attributen im aktuell autorisierten Tab; keine unsichtbaren Cross-Origin-Frame-Dokumente, kein heimlicher Zugriff auf Passwortfelder oder Browser-Speicher.
+- [ ] Seiteninformationen (Status, MIME, Navigation/Performance Timing, gefilterte Netzwerk-Metadaten soweit WebView öffentliche API bereitstellt; kein Versprechen, jeden ursprünglichen Response-Body abfangen zu können), strukturierte Konsolenfilter und Logs nur bewusst exportieren.
+- [ ] Eigener ausdrücklicher lokaler JavaScript-Testmodus, nur in gewähltem Tab, keine unbekannte Seitenskripte ausführen/übernehmen; Remote-Debugging getrennt, standardmäßig **aus**. Kein Bridge-Objekt für beliebige Seiten.
+
+## 4. Komfort, Datenschutz, Plattformen
+- [ ] Tab-Wiederherstellung mit klarer Einstellung, zuletzt geschlossene Tabs, optional Session-Restore ohne Hintergrund-Prefetch. Grenzen für aktive Tabs transparent und konfigurierbar nach Speicherprofil.
+- [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, Startseite, per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
+- [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
+- [ ] Browserdaten gezielt löschen mit Bestätigung von Umfang; keine globale TLS-/Zertifikatsabschaltung, keine heimliche Datenübermittlung. Erweiterbares Berechtigungsmodell für Streaming, begrenzte site-specific Optionen.
+- [ ] Sprachen, große Touch-Ziele, Barrierefreiheit, schmale Displays/Tablet/Querformat, optionale kompakte Toolbar. Windows-Standalone erst als getrennte Etappe (WebView2-Konzept prüfen). Rocky Browser TV bleibt separat.
+- [ ] Eigene stabil signierte Prereleases und Updates mit gleicher Paket-/Zertifikatsidentität; keine Schlüsseldatei im Repo, kein Import alter RMC-/TV-Schlüssel ohne gesonderte Entscheidung. Main bleibt bis ausdrücklicher Freigabe unverändert.

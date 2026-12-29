@@ -1,0 +1,83 @@
+package de.firetvstick2k2.rockyspeedbrowser;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Only explicit HTTP(S) browsing. No JavaScript, file, content or intent URL dispatch. */
+final class BrowserPolicy {
+    static final int MAX_TABS = 6;
+    static final int MAX_URL = 8192;
+    static final int MAX_SOURCE_BYTES = 512 * 1024;
+    static final int PAGE_CHARS = 24 * 1024;
+    static final int MAX_CONSOLE = 100;
+    private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*", Pattern.DOTALL);
+    private static final Pattern HOST = Pattern.compile("^(?:localhost|(?:[A-Za-z0-9-]+\\.)+[A-Za-z0-9-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?(?:[/?#].*)?$");
+
+    private BrowserPolicy() {}
+
+    static URI webUri(String value) {
+        if (value == null || value.length() > MAX_URL || value.chars().anyMatch(c -> c < 33 || c == 127 || c == '\\')) return null;
+        try {
+            URI u = new URI(value);
+            String scheme = u.getScheme();
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) return null;
+            if (u.getHost() == null || u.getRawUserInfo() != null || u.getPort() > 65535 || u.getPort() == 0) return null;
+            return u;
+        } catch (Exception e) { return null; }
+    }
+
+    /** User-entered text only. Search is explicit on pressing Go, not on every keystroke. */
+    static String address(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        if (t.isEmpty() || t.length() > MAX_URL || t.chars().anyMatch(c -> c < 32 || c == 127 || c == '\\')) return null;
+        if (webUri(t) != null) return t;
+        if (HOST.matcher(t).matches()) {
+            String url = "https://" + t;
+            return webUri(url) == null ? null : url;
+        }
+        if (SCHEME.matcher(t).matches() || t.startsWith("//")) return null;
+        try {
+            String url = "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8");
+            return webUri(url) == null ? null : url;
+        } catch (java.io.UnsupportedEncodingException impossible) { return null; }
+    }
+
+    static boolean isHttp(String value) {
+        URI u = webUri(value);
+        return u != null && "http".equalsIgnoreCase(u.getScheme());
+    }
+
+    static boolean isTextContent(String type) {
+        if (type == null) return false;
+        String mime = type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return mime.startsWith("text/") || mime.equals("application/xhtml+xml") ||
+            mime.equals("application/xml") || mime.equals("application/json") ||
+            mime.equals("application/javascript") || mime.equals("application/ld+json");
+    }
+
+    static int pageCount(String text) {
+        if (text == null || text.isEmpty()) return 1;
+        int n=text.length();
+        boolean splitLast=n>1 && n%PAGE_CHARS==1 && Character.isLowSurrogate(text.charAt(n-1)) && Character.isHighSurrogate(text.charAt(n-2));
+        return Math.max(1,(n+PAGE_CHARS-1)/PAGE_CHARS-(splitLast?1:0));
+    }
+    static String page(String text,int index) {
+        if (text == null || text.isEmpty()) return "";
+        int p = Math.max(0, Math.min(index,pageCount(text)-1));
+        int start=p*PAGE_CHARS,end=Math.min(text.length(), start+PAGE_CHARS);
+        if(start>0 && start<text.length() && Character.isLowSurrogate(text.charAt(start)) && Character.isHighSurrogate(text.charAt(start-1))) start++;
+        if(end<text.length() && Character.isLowSurrogate(text.charAt(end)) && Character.isHighSurrogate(text.charAt(end-1))) end++;
+        return text.substring(Math.min(start,end),end);
+    }
+
+    static String safeFilename(String suggested) {
+        String name = suggested == null ? "" : suggested.replaceAll("[^\\p{L}\\p{N}._ -]", "_").trim();
+        if (name.length() > 100) name = name.substring(0,100);
+        if (!name.isEmpty() && Character.isHighSurrogate(name.charAt(name.length()-1))) name=name.substring(0,name.length()-1);
+        while (name.startsWith(".")) name=name.substring(1);
+        return name.trim().isEmpty() ? "download" : name;
+    }
+}

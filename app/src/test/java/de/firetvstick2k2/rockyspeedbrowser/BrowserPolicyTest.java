@@ -1,0 +1,59 @@
+package de.firetvstick2k2.rockyspeedbrowser;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class BrowserPolicyTest {
+    @Test public void explicitHttpAndHttps() {
+        assertEquals("https://example.org/a?x=1",BrowserPolicy.address("https://example.org/a?x=1"));
+        assertEquals("http://example.org:8080/a",BrowserPolicy.address("http://example.org:8080/a"));
+        assertTrue(BrowserPolicy.isHttp("HTTP://example.org/a"));
+        assertFalse(BrowserPolicy.isHttp("https://example.org"));
+    }
+    @Test public void defaultsToHttps() {
+        assertEquals("https://example.org/a",BrowserPolicy.address("example.org/a"));
+        assertEquals("https://localhost:8080",BrowserPolicy.address("localhost:8080"));
+        assertEquals("https://127.0.0.1:8080",BrowserPolicy.address("127.0.0.1:8080"));
+    }
+    @Test public void searchOnlyOnExplicitSubmit() {
+        assertEquals("https://www.google.com/search?q=Rocky+Speed+Browser",BrowserPolicy.address("Rocky Speed Browser"));
+        assertTrue(BrowserPolicy.address("Münster Wetter").contains("M%C3%BCnster+Wetter"));
+    }
+    @Test public void rejectsForeignSchemesAndUserInfo() {
+        for(String bad:new String[]{"javascript:alert(1)","file:///etc/passwd","content://a/b","intent://anything","data:text/html,test","https://user:pass@example.org","https://","https://example.org:99999","https://example.org:0","//example.org"}) {
+            assertNull(bad,BrowserPolicy.address(bad));assertNull(bad,BrowserPolicy.webUri(bad));
+        }
+    }
+    @Test public void rejectsAmbiguousAndOversizedInput() {
+        assertNull(BrowserPolicy.address("https://example.org\\@another.org"));
+        assertNull(BrowserPolicy.address("https://example.org\nfoo"));
+        assertNull(BrowserPolicy.address(""));
+        assertNull(BrowserPolicy.address("https://example.org/"+"x".repeat(9000)));
+    }
+    @Test public void sourceContentIsTextOnly() {
+        for(String s:new String[]{"text/html; charset=utf-8","application/xhtml+xml","application/json","text/css","application/xml"})assertTrue(s,BrowserPolicy.isTextContent(s));
+        for(String s:new String[]{null,"audio/mpeg","video/mp4","application/octet-stream","image/png"})assertFalse(BrowserPolicy.isTextContent(s));
+    }
+    @Test public void pageBoundaryKeepsUnicode() {
+        int n=BrowserPolicy.PAGE_CHARS;
+        for(int p:new int[]{n-2,n-1,n,n+1,n*2-1}){
+            String sample="a".repeat(p)+"😀"+"尾";
+            StringBuilder assembled=new StringBuilder();
+            for(int i=0;i<BrowserPolicy.pageCount(sample);i++){
+                String part=BrowserPolicy.page(sample,i);
+                assertFalse(part.isEmpty());assertFalse(Character.isLowSurrogate(part.charAt(0)));assertFalse(Character.isHighSurrogate(part.charAt(part.length()-1)));assembled.append(part);
+            }
+            assertEquals(sample,assembled.toString());
+        }
+    }
+    @Test public void lastSurrogatePairDoesNotCreateEmptyPage() {
+        String sample="a".repeat(BrowserPolicy.PAGE_CHARS-1)+"😀";
+        assertEquals(1,BrowserPolicy.pageCount(sample));assertEquals(sample,BrowserPolicy.page(sample,0));
+    }
+    @Test public void fileNameIsNotPath() {
+        for(String s:new String[]{"../movie.mp4","/tmp/x","\\private\\file.txt","...","x\ny"}) {
+            String name=BrowserPolicy.safeFilename(s);assertFalse(name.startsWith("."));assertFalse(name.contains("/"));assertFalse(name.contains("\\"));assertFalse(name.contains("\n"));assertFalse(name.isEmpty());
+        }
+        assertTrue(BrowserPolicy.safeFilename("x".repeat(120)).length()<=100);
+    }
+}
