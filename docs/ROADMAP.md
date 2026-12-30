@@ -106,3 +106,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Pro Tab eine nummerierte einzeilige kurze Namenszeile, aktive Markierung, rechtes X mit mindestens 48dp und scrollbarer Liste.
 - [x] Bestehende Navigation, Bestätigung für alle Tabs schließen und Wiederherstellung unverändert.
 - [ ] Gerätetest mit langen Titeln, mehreren und letztem Tab sowie großem Text.
+
+### Externe Links als eigene App
+- [x] Normale Rocky-MainActivity in eigenem Android-Task starten/reaktivieren (singleTask), keine Custom-Tab-Oberfläche. Vorhandene Link- und Tab-Verarbeitung unverändert.
+- [ ] Gerätetest mit ChatGPT und anderen Apps im kalten/warmen Start, App-Wechsel, Privatmodus und PiP. Apps, die nicht an Android übergeben, bleiben außerhalb unserer Kontrolle.
