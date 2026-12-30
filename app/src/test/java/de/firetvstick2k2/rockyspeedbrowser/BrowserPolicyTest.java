@@ -15,6 +15,27 @@ public class BrowserPolicyTest {
         assertEquals("https://localhost:8080",BrowserPolicy.address("localhost:8080"));
         assertEquals("https://127.0.0.1:8080",BrowserPolicy.address("127.0.0.1:8080"));
     }
+    @Test public void localDeviceLiteralsUseHttpOnlyWithoutScheme() {
+        for (String address : new String[]{"192.168.4.1", "192.168.4.1:8080/a?x=1#b",
+                "10.0.0.2", "172.16.0.2", "172.31.255.254", "192.168.255.254"}) {
+            assertEquals("http://"+address,BrowserPolicy.address(address));
+            assertEquals("https://"+address,BrowserPolicy.address("https://"+address));
+            assertEquals("http://"+address,BrowserPolicy.address("http://"+address));
+            assertEquals("https://"+address,BrowserPolicy.address(address,SearchEngine.GOOGLE,false));
+        }
+    }
+    @Test public void localHeuristicDoesNotMatchDomainsOrPublicIps() {
+        for (String address : new String[]{"172.15.0.1","172.32.0.1","192.169.4.1","8.8.8.8",
+                "192.168.4.1.example.org","10.0.0.1.example.org","192.168.example.org",
+                "127.0.0.1:8080","localhost:8080","[::1]:8080","example.local"}) {
+            assertEquals("https://"+address,BrowserPolicy.address(address));
+        }
+        for(String bad:new String[]{"192.168.4.1:0","192.168.4.1:65536","192.168.4.256",
+                "192.168.004.1","192.168.4.1@evil.example","192.168.4.1\\\\evil.example"}) {
+            assertFalse(bad,BrowserPolicy.isHttp(BrowserPolicy.address(bad)));
+        }
+        assertNull(BrowserPolicy.address("https://user:pass@192.168.4.1"));
+    }
     @Test public void searchOnlyOnExplicitSubmit() {
         assertEquals("https://www.google.com/search?q=Rocky+Speed+Browser",BrowserPolicy.address("Rocky Speed Browser"));
         assertTrue(BrowserPolicy.address("Münster Wetter").contains("M%C3%BCnster+Wetter"));

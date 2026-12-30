@@ -130,3 +130,6 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Uptodown: Konto und Store-Material, Datenschutzerklärung, signierte APK und Redaktionstest.
 - [ ] F-Droid: transitive Lizenz-/Buildprüfung, Portraitfreigabe oder freies Ersatzmotiv, Metadaten, reproduzierbarer Build/Signatur-Updatepfad.
 - [ ] Store-Veröffentlichung erst nach gesonderter Nutzerfreigabe.
+
+- [x] Normaler Adressdialog: private IPv4-Geräte-Literale ohne Protokoll direkt HTTP; TLS und Privatfenster unverändert.
+- [ ] Realer DBFM-Gerätetest und signierten automatischen Dev-Build bestätigen.

@@ -31,19 +31,50 @@ final class BrowserPolicy {
     /** User-entered text only. Search is explicit on pressing Go, not on every keystroke. */
     static String address(String text) {return address(text,SearchEngine.GOOGLE);}
     static String address(String text,SearchEngine engine) {
+        return address(text,engine,true);
+    }
+    /** Local HTTP is an address-bar convenience, never a TLS fallback.
+     * Private browsing explicitly retains HTTPS-only resolution. */
+    static String address(String text,SearchEngine engine,boolean allowLocalHttp) {
         if (text == null) return null;
         String t = text.trim();
         if (t.isEmpty() || t.length() > MAX_URL || t.chars().anyMatch(c -> c < 32 || c == 127 || c == '\\')) return null;
         if (webUri(t) != null) return t;
         if (HOST.matcher(t).matches()) {
             String url = "https://" + t;
-            return webUri(url) == null ? null : url;
+            URI candidate = webUri(url);
+            if (candidate == null) return null;
+            // Literal canonical RFC1918 IPv4 only: no DNS lookups, no probe,
+            // no automatic downgrade of an explicitly entered HTTPS URL.
+            if (allowLocalHttp && privateIpv4(candidate.getHost())) return "http://" + t;
+            return url;
         }
         if (SCHEME.matcher(t).matches() || t.startsWith("//")) return null;
         try {
             String url = (engine==null?SearchEngine.GOOGLE:engine).prefix + URLEncoder.encode(t, "UTF-8");
             return webUri(url) == null ? null : url;
         } catch (java.io.UnsupportedEncodingException impossible) { return null; }
+    }
+
+    private static boolean privateIpv4(String host) {
+        if (host == null) return false;
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return false;
+        int[] octets = new int[4];
+        for (int i=0;i<4;i++) {
+            String p=parts[i];
+            if (p.isEmpty() || p.length()>3 || (p.length()>1 && p.charAt(0)=='0')) return false;
+            int value=0;
+            for (int j=0;j<p.length();j++) {
+                char c=p.charAt(j);
+                if(c<'0'||c>'9') return false;
+                value=value*10+c-'0';
+            }
+            if(value>255) return false;
+            octets[i]=value;
+        }
+        return octets[0]==10 || (octets[0]==172 && octets[1]>=16 && octets[1]<=31)
+            || (octets[0]==192 && octets[1]==168);
     }
 
     static boolean isHttp(String value) {

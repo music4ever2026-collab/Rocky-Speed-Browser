@@ -128,7 +128,7 @@ public final class PrivateBrowserActivity extends Activity {
     private static boolean allowed(String u){return BrowserPolicy.webUri(u)!=null&&!BrowserPolicy.isHttp(u);}
     private void navigate(){
         WebView w=web;if(w==null||!state.canBrowse())return;
-        String u=BrowserPolicy.address(address.getText().toString(),engine);
+        String u=BrowserPolicy.address(address.getText().toString(),engine,false);
         if(!allowed(u)){toast("Im Privatmodus sind nur HTTPS-Adressen erlaubt.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();w.loadUrl(u);
     }
