@@ -7,7 +7,7 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Open Source
 
-Die eigenen Programmquellen von Rocky Speed Browser stehen unter **GNU GPL-3.0-only** ([Lizenztext](LICENSE)). Die exakten Quellstände und Buildskripte gehören zu den GitHub-Release-Tags. Drittanbieterbestandteile behalten ihre eigenen Lizenzbedingungen; für das Entwicklerporträt gilt die separate Freigabe der Original-App, siehe [Lizenz- und Rechtehinweise](docs/LICENSING.md). Uptodown und F-Droid sind mögliche weitere Vertriebswege; eine Aufnahme wurde noch nicht beantragt.
+Die eigenen Programmquellen von Rocky Speed Browser stehen unter **GNU GPL-3.0-only** ([Lizenztext](LICENSE)). Die exakten Quellstände und Buildskripte gehören zu den GitHub-Release-Tags. Drittanbieterbestandteile behalten ihre eigenen Lizenzbedingungen; für das Entwicklerporträt gilt die separate Erlaubnis zur unveränderten Weitergabe mit der App und ihrem zugehörigen Quellcode, siehe [Lizenz- und Rechtehinweise](docs/LICENSING.md). Für F-Droid ist NonFreeAssets vorgesehen; die Einreichung dort ist noch offen. Uptodown: 0.1.26 eingereicht, redaktionelle Prüfung läuft.
 
 ## Erste Testetappe
 

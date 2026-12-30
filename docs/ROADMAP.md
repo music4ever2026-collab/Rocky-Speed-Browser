@@ -128,7 +128,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 ### Open Source / weitere Vertriebswege
 - [x] GPL-3.0-only für eigenen Rocky-Speed-Browser-Code, Lizenztext im Repo und als APK-Asset, separate Rechtehinweise.
 - [ ] Uptodown: Konto und Store-Material, Datenschutzerklärung, signierte APK und Redaktionstest.
-- [ ] F-Droid: transitive Lizenz-/Buildprüfung, Portraitfreigabe oder freies Ersatzmotiv, Metadaten, reproduzierbarer Build/Signatur-Updatepfad.
+- [x] F-Droid: Nutzer erlaubt unveränderte Weitergabe des Entwicklerporträts mit Rocky und zugehörigem Quellcode. Separate Bildfreigabe in LICENSING.md und APK-Hinweisen; NonFreeAssets vorgesehen.
+- [ ] F-Droid: transitive Lizenz-/Buildprüfung, NonFreeAssets-Metadaten und reproduzierbarer Build/Signatur-Updatepfad; tatsächliche Einreichung/Freigabe offen.
 - [ ] Store-Veröffentlichung erst nach gesonderter Nutzerfreigabe.
 
 - [x] Normaler Adressdialog: private IPv4-Geräte-Literale ohne Protokoll direkt HTTP; TLS und Privatfenster unverändert.

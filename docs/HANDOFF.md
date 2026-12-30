@@ -219,3 +219,9 @@ Basis `99cd37f841784a4c2015fcada188b3d7bba021a0` / Tree `1ba942d79629dc3460d52ba
 - [x] Nutzer legt Uptodown-Eintrag selbst an; originales Vektor-Icon als PNG 512×512 und passende GPL-3.0-only Lizenz-/Quellcode-/Notice-Links bereitgestellt. Keine Store-Veröffentlichung durch Assistent.
 - [x] App-Manifest, Gradle-Abhängigkeit, lokale Daten-/Session-/Download-/Autofill-Pfade, WebView/Privatmodus, externe URLs und Quelltextabruf des Build #26 geprüft. Öffentlich verlinkbare zweisprachige Datenschutzerklärung in PRIVACY.md mit vom Nutzer ausdrücklich bestätigtem Verantwortlichen und Kontakt. Keine Browsercode-/Signaturänderung; Main unverändert.
 - [ ] Nutzer trägt Link in Uptodown ein; Review des Stores und weitere Angaben/prüfpflichtige Details noch offen. Automatische CI bei Dev-Push prüfen, keine manuelle Action.
+
+
+## 30.12.2026 – F-Droid / separate Bildfreigabe
+- [x] Nutzer hat ausdrücklich die unveränderte Weitergabe des Entwicklerporträts mit Rocky Speed Browser und Kennzeichnung als Non-Free Assets gewählt. Keine allgemeine freie Bildnutzung oder Bearbeitung. Geltungsbereich nur Rocky Speed Browser und sein zugehöriger Quellcode.
+- [x] Basis Development `160152d0ddf31519472ea47dec2b47065669df59`, Baum `5ef7d9023dfe285a8f302cb3353569d173becf61`, Main `a5edbb974fad0b71666f2dca26fd6666a64d6de3`; Bildblob `a81f912da533de0f86d7aafbbf9b4b7724134437` bleibt unverändert. LICENSING.md und identische APK-Lizenzhinweise LICENSING.txt, README und ROADMAP aktualisiert. GPL-3.0-only, App-ID, Browsercode, Signatur, CI und Datenschutz unverändert; kein manuell gestarteter Build oder Gerätetest.
+- [ ] F-Droid: transitive Abhängigkeiten/Lizenzen, SDK/AGP-Buildbarkeit und reproduzierbare Versions-/Signaturstrategie prüfen; Anti-Feature NonFreeAssets sachlich in den Einreichungsmetadaten angeben. F-Droid-Entscheidung offen. Uptodown #26 aktuell eingereicht; keine neue Store-Einreichung durch Assistent.
