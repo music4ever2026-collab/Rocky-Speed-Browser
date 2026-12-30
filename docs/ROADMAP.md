@@ -137,3 +137,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 
 - [x] Uptodown-Vorbereitung: originales 512×512 Icon, GPL/Quellen/Notice-URLs und [Datenschutzerklärung](../PRIVACY.md) bereitgestellt, persönliche Kontaktdaten explizit bestätigt. Keine Store-Einreichung durch Assistent.
 - [ ] Nutzer prüft Listing und Store-Review; F-Droid-Lizenz-/Build-Anforderungen separat.
+
+- [x] F-Droid: DE/EN Fastlane-Metadaten, Original-Icon, gepinnter Build-Rezeptentwurf und Antragsentwurf in [FDROID.md](FDROID.md).
+- [ ] Neutrale Screenshots, unabhängiger Rebuild/Signaturvergleich, transitive Lizenz- und Buildserverprüfung; stabile maschinenlesbare Release-Versionierung für automatische Updates. Kein Antrag abgeschickt.
+
+- [x] Gradle 9.6.0 versions-/checksumgepinnt für F-Droid-Runner; 16 statisch deklarierte Maven-POMs Apache-2.0, siehe [DEPENDENCIES.md](fdroid/DEPENDENCIES.md). Unabhängiger Builder und tatsächlich aufgelöste Artefakte noch nicht verifiziert.

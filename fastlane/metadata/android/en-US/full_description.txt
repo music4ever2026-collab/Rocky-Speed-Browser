@@ -1,0 +1,11 @@
+Rocky Speed Browser is a lightweight WebView-based browser with a dark blue interface, designed for everyday browsing and web development.
+
+Features:
+• Up to 100 tabs, with up to 12 WebViews kept loaded at once.
+• Local browsing history, bookmark folders and address suggestions, with optional session restoration.
+• Configurable home page and selection of Google, Bing or DuckDuckGo for address-bar searches.
+• Desktop presentation, full-screen video and picture-in-picture on supported devices.
+• Download management, local device URLs, page source, live DOM inspection and a JavaScript console.
+• A separate HTTPS-only private window, plus local cookie, history and storage controls.
+
+The app has no built-in advertising, analytics SDK, in-app purchases or account requirement. Websites and the selected search provider may process data according to their own policies. The browser uses the Android System WebView installed on the device. The interface is currently primarily German. Program source is GPL-3.0-only; the bundled developer portrait has separate redistribution permission.

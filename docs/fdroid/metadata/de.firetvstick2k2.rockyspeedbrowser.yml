@@ -1,0 +1,38 @@
+# Draft for fdroiddata/metadata/de.firetvstick2k2.rockyspeedbrowser.yml
+# Pinned upstream preview 0.1.28; independent F-Droid build/reproduction pending.
+# Do not auto-publish or enable automatic updates until verified.
+AntiFeatures:
+  NonFreeAssets:
+    en-US: The bundled developer portrait may be redistributed unchanged with the app, but is not freely licensed for unrelated use or modification.
+    de: Das eingebettete Entwicklerporträt darf unverändert mit der App weitergegeben werden, ist aber nicht frei für andere Nutzungen oder Änderungen lizenziert.
+  NonFreeNet:
+    en-US: Optional address-bar search uses selected proprietary web search services (Google by default, Bing or DuckDuckGo). Direct URL navigation is independent.
+    de: Die optionale Adressleistensuche verwendet ausgewählte proprietäre Websuchdienste (standardmäßig Google, alternativ Bing oder DuckDuckGo). Direkte URL-Navigation ist unabhängig.
+Categories:
+  - Internet
+  - Browser
+License: GPL-3.0-only
+SourceCode: https://github.com/music4ever2026-collab/Rocky-Speed-Browser
+IssueTracker: https://github.com/music4ever2026-collab/Rocky-Speed-Browser/issues
+Changelog: https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases
+AutoName: Rocky Speed Browser
+
+RepoType: git
+Repo: https://github.com/music4ever2026-collab/Rocky-Speed-Browser.git
+Binaries: https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases/download/rocky-speed-browser-build-%c-1/Rocky-Speed-Browser.apk
+
+Builds:
+  - versionName: '0.1.28'
+    versionCode: 28
+    commit: f3b574ddc6c33167f9f4757ac7a62640c2ff05b4
+    subdir: app
+    gradle:
+      - 'yes'
+    gradleprops:
+      - rockyBuildCode=28
+
+AllowedAPKSigningKeys: c60dfdc891073bc345a1f71a7e7132b14e85d8073a276b97d25eb2f6f473a74a
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: '0.1.28'
+CurrentVersionCode: 28

@@ -1,0 +1,1 @@
+Documented separate redistribution permission for the developer portrait and the existing GPL-3.0-only code license. Local device addresses use HTTP when entered without a scheme. No browser functionality changed in build 28.

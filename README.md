@@ -9,6 +9,8 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 Die eigenen Programmquellen von Rocky Speed Browser stehen unter **GNU GPL-3.0-only** ([Lizenztext](LICENSE)). Die exakten Quellstände und Buildskripte gehören zu den GitHub-Release-Tags. Drittanbieterbestandteile behalten ihre eigenen Lizenzbedingungen; für das Entwicklerporträt gilt die separate Erlaubnis zur unveränderten Weitergabe mit der App und ihrem zugehörigen Quellcode, siehe [Lizenz- und Rechtehinweise](docs/LICENSING.md). Für F-Droid ist NonFreeAssets vorgesehen; die Einreichung dort ist noch offen. Uptodown: 0.1.26 eingereicht, redaktionelle Prüfung läuft.
 
+F-Droid-Aufnahme: [Build-Anleitung, Metadaten und Antragsentwurf](docs/FDROID.md). Noch nicht eingereicht oder unabhängig durch F-Droid gebaut.
+
 ## Erste Testetappe
 
 - Kompakte Android-Browserleiste (Home, Adresse/Suche, neuer Tab, Tab-Zähler, Hamburger-Menü) in einer Zeile. Vor-/Zurück, Neu laden/Stopp und bis zu 100 lokale Tabs (maximal zwölf gleichzeitig geladene WebViews). Adressen mit Tastatur-„Los“ oder Menü absenden; die Leiste kann für die Webseitenansicht ausgeblendet und mit dem Pfeil unten rechts oder Android-Zurück wieder angezeigt werden. HTTP- und Fehlerhinweise bleiben sichtbar.

@@ -1,0 +1,11 @@
+Rocky Speed Browser ist ein schlanker WebView-basierter Browser mit dunkelblauer Oberfläche für den Alltag und die Webentwicklung.
+
+Funktionen:
+• Bis zu 100 Tabs, davon bis zu zwölf gleichzeitig geladene WebViews.
+• Lokaler Verlauf, Lesezeichenordner und Adressvorschläge sowie optionale Tab-Wiederherstellung.
+• Eigene Startseite und die Auswahl zwischen Google, Bing und DuckDuckGo für die Adressleistensuche.
+• Desktop-Ansicht, Vollbildvideo und Bild-in-Bild auf unterstützten Geräten.
+• Downloadverwaltung, lokale Geräteadressen, Webseitenquelltext, Live-DOM-Ansicht und JavaScript-Konsole.
+• Separates HTTPS-Privatfenster sowie lokale Cookie-, Verlaufs- und Speicher-Einstellungen.
+
+Die App enthält keine eigene Werbung, kein Analyse-SDK, keine In-App-Käufe und benötigt kein Konto. Besuchte Webseiten und die gewählte Suchmaschine können Daten nach ihren eigenen Datenschutzregeln verarbeiten. Rocky nutzt die auf dem Gerät installierte Android-System-WebView. Die Oberfläche ist derzeit überwiegend deutsch. Der Programmcode steht unter GPL-3.0-only; für das Entwicklerporträt gilt eine separate Weitergabefreigabe.

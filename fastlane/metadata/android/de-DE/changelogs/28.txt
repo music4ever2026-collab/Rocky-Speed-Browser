@@ -1,0 +1,1 @@
+Separate Weitergabefreigabe für das Entwicklerporträt und die bestehende GPL-3.0-only-Code-Lizenz dokumentiert. Lokale Geräteadressen ohne Protokoll verwenden HTTP. Keine Änderung der Browserfunktionen in Build 28.
