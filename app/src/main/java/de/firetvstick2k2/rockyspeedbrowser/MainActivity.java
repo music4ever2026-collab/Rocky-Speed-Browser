@@ -921,9 +921,45 @@ public final class MainActivity extends Activity {
         tabCount.setText(Integer.toString(n));tabCount.setContentDescription(description);tabCount.setTooltipText(description);
     }
     private void tabMenu(){
-        String[] entries=new String[tabs.size()*2];
-        for(int i=0;i<tabs.size();i++){String title=tabs.get(i).title;if(title==null||title.isEmpty())title="Neuer Tab";if(title.length()>80)title=title.substring(0,80)+"…";entries[i*2]=(i==selected?"● Aktiv: ":"Öffnen: ")+title;entries[i*2+1]="Schließen: "+title;}
-        new AlertDialog.Builder(this).setTitle("Tabs").setItems(entries,(d,i)->{if(i%2==0)switchTab(i/2);else closeTab(i/2);}).setNeutralButton("Alle Tabs schließen",(d,i)->confirmCloseAllTabs()).setNegativeButton("Schließen",null).show();
+        if(destroyed||clearingData)return;
+        LinearLayout rows=line(true);rows.setPadding(dp(12),dp(6),dp(12),dp(6));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+        scroll.addView(rows,new ScrollView.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Tabs").setView(scroll)
+            .setNeutralButton("Alle Tabs schließen",(d,i)->confirmCloseAllTabs())
+            .setNegativeButton("Schließen",null).create();
+        renderTabRows(rows,dialog);dialog.show();
+    }
+    private void renderTabRows(LinearLayout rows,AlertDialog dialog){
+        rows.removeAllViews();
+        for(Tab tab:new ArrayList<>(tabs)){
+            boolean current=tab==active();int number=rows.getChildCount()+1;
+            String title=TabCaption.shortName(tab.title,tab.url);
+            LinearLayout row=line(false);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(box(current?PANEL:BG,current?BLUE:0xff24354b));
+            LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,-2);
+            rowLp.setMargins(0,0,0,dp(6));rows.addView(row,rowLp);
+            TextView name=label(number+". "+(current?"● ":"")+title,16,current?BLUE:TEXT);
+            name.setGravity(Gravity.CENTER_VERTICAL);name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setMinHeight(dp(52));name.setPadding(dp(12),0,dp(8),0);
+            name.setFocusable(true);name.setSelected(current);
+            name.setContentDescription((current?"Aktiver Tab ":"Tab öffnen ")+number+": "+title);
+            name.setOnClickListener(v->{
+                int index=tabs.indexOf(tab);if(index<0||clearingData||destroyed)return;
+                dialog.dismiss();switchTab(index);
+            });
+            row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            Button close=button("×",()->{
+                int index=tabs.indexOf(tab);if(index<0||clearingData||destroyed)return;
+                closeTab(index);renderTabRows(rows,dialog);
+            });
+            close.setTextSize(22);close.setTypeface(Typeface.DEFAULT,Typeface.BOLD);close.setPadding(0,0,0,0);
+            close.setContentDescription("Tab schließen: "+title);
+            close.setTooltipText("Tab schließen");
+            LinearLayout.LayoutParams closeLp=new LinearLayout.LayoutParams(dp(48),dp(48));
+            closeLp.setMargins(0,dp(2),dp(2),dp(2));row.addView(close,closeLp);
+        }
     }
     private void showFind(){
         Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}

@@ -101,3 +101,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Desktop-Tab: User-Agent plus breite Präsentation und optionaler nicht-mobiler Client Hint; Mobilmodus wiederherstellbar.
 - [x] Downloadnamen ohne Zeitstempel bei neuen Dateien, nummerierte Konfliktnamen; Android-Speichergrenzen und Fehler sichtbar, vorhandene Dateien nicht gezielt überschreiben.
 - [ ] Gerätetest Desktop/Mobil und Standard/eigener Downloadordner mit zweimal gleicher Datei, APK-Paketinstaller und Standard-App-Auswahl.
+
+### Kompakte Tabs
+- [x] Pro Tab eine nummerierte einzeilige kurze Namenszeile, aktive Markierung, rechtes X mit mindestens 48dp und scrollbarer Liste.
+- [x] Bestehende Navigation, Bestätigung für alle Tabs schließen und Wiederherstellung unverändert.
+- [ ] Gerätetest mit langen Titeln, mehreren und letztem Tab sowie großem Text.
