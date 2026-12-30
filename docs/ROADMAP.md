@@ -79,3 +79,9 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Vollständige unterstützte Browsing-Data-Löschung vor jeder neuen Sitzung und nach Schließen, keine Navigation vor Rückmeldung. Bei fehlender Funktion geschlossen bleiben.
 - [x] Keine normale History/Tab/Favoriten/Cookie-Prefs; keine Downloads, Autofill, Dateiauswahl oder unsichere URLs; Screenshot-Schutz.
 - [ ] Gerätetest mit getrennten Cookies und localStorage, normaler Login bleibt, privater Neustart ohne vorige Sitzung; Schließen/Home/Absturz und Prozessneustart.
+
+### Download-Zielordner (lokale Storage Access Framework-Auswahl)
+- [x] Standard-Downloadpfad unverändert; eigener lokaler Geräte-/SD-Ordner mit dauerhaftem explizitem URI-Grant.
+- [x] DownloadManager-Zwischenspeicher, persistenter Transferauftrag mit ursprünglichem ausgewählten Ziel; Übertragung bei Browser-Vordergrund / nächstem Öffnen, Byte-/SHA-256-Verifikation und zielseitiger Öffnen-URI.
+- [x] Kein Überschreiben vorhandener Dateien, keine Löschung beim Entfernen von Listenzeilen; reine interne Zwischendatei erst nach sicher bestätigter Datei-Übertragung entfernen.
+- [ ] Gerätetest mit Standard und eigenem Ordner, Dateien nach Neustart/Listenentfernung verfügbar; Transferfehler, fehlende Berechtigung und Speichergrenzen prüfen.

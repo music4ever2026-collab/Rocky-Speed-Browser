@@ -38,7 +38,7 @@ import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
     private static final int BG=0xff020817, PANEL=0xff071a31, BLUE=0xff20bfff, TEXT=0xffeef6ff, MUTED=0xffa4bad0, WARN=0xffffc45d;
-    private static final int FIRST_PICKER_REQUEST=1000, BOOKMARK_IMPORT_REQUEST=999;
+    private static final int FIRST_PICKER_REQUEST=1000, BOOKMARK_IMPORT_REQUEST=999, DOWNLOAD_FOLDER_REQUEST=998;
     private final ExecutorService bookmarkImportWorker=Executors.newSingleThreadExecutor();
     private boolean bookmarkImportBusy;
     private final List<Tab> tabs=new ArrayList<>();
@@ -55,6 +55,8 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private Button tabCount,restoreToolbar;
     private BrowserStore store;
+    private DownloadDestinations destinations;
+    private final Runnable downloadPoll=new Runnable(){public void run(){if(foreground&&!destroyed&&destinations!=null&&destinations.hasWork()){destinations.pump();root.postDelayed(this,3000);}}};
     private BrowserPrivacySettings privacy;
     private boolean clearingData;
     private long dataGeneration;
@@ -92,7 +94,7 @@ public final class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         // Built-in local Developer Tools need no system developer/debug flag.
         WebView.setWebContentsDebuggingEnabled(false);
-        privacy=new BrowserPrivacySettings(this);store=new BrowserStore(this,privacy);sessionStore=new BrowserSessionStore(this);
+        privacy=new BrowserPrivacySettings(this);store=new BrowserStore(this,privacy);sessionStore=new BrowserSessionStore(this);destinations=DownloadDestinations.get(this);
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
@@ -301,7 +303,8 @@ public final class MainActivity extends Activity {
             "Passwortmanager (System): "+(privacy.systemAutofill()?"EIN":"AUS"),
             "HTTP-Medienkompatibilität (Tab): "+(web&&t.mediaCompatibility.isEnabled()?"EIN":"AUS"),
             "Autom. Wiederverbinden (Tab): "+(web&&t.reconnect.enabled()?"EIN":"AUS"),
-            "Suchmaschine: "+sessionStore.searchEngine().label
+            "Suchmaschine: "+sessionStore.searchEngine().label,
+            "Download-Zielordner"
         };
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
             .setItems(entries,(d,i)->{
@@ -318,6 +321,7 @@ public final class MainActivity extends Activity {
                     case 9:toggleMediaCompatibility();break;
                     case 10:toggleReconnect();break;
                     case 11:showSearchEngineSettings();break;
+                    case 12:showDownloadFolderSettings();break;
                 }
             }).setNegativeButton("Schließen",null).show();
     }
@@ -839,6 +843,12 @@ public final class MainActivity extends Activity {
     private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==DOWNLOAD_FOLDER_REQUEST){
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+                try{destinations.choose(data.getData(),data.getFlags());toast("Download-Zielordner gespeichert.");}
+                catch(Exception e){toast("Bitte einen beschreibbaren lokalen Ordner auswählen. Bisherige Einstellung bleibt erhalten.");}
+            }return;
+        }
         if(requestCode==BOOKMARK_IMPORT_REQUEST){if(resultCode==RESULT_OK&&data!=null)readBookmarkImport(data.getData());return;}
         if(requestCode!=fileRequest||fileCallback==null)return;
         ValueCallback<Uri[]> cb=fileCallback;Tab owner=fileOwner;long capturedEpoch=fileEpoch;fileCallback=null;fileOwner=null;fileRequest=-1;
@@ -1051,12 +1061,31 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(outer).setPositiveButton("Schließen",null).create();
         dialog.show();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
-    private String downloadIds(){return getSharedPreferences("rocky-downloads",MODE_PRIVATE).getString("ids","");}
+    private String downloadIds(){return destinations.index();}
+    private void startDownloadPoll(){if(root!=null){root.removeCallbacks(downloadPoll);if(foreground)root.post(downloadPoll);}}
+    private void showDownloadFolderSettings(){
+        DownloadDestinations.Folder folder=destinations.current();
+        String state=folder.custom()?folder.label+(destinations.usable(folder)?"":" (Zugriff fehlt)"):"Downloads (Standard)";
+        new AlertDialog.Builder(this).setTitle("Download-Zielordner").setMessage(state+"\n\nEigene lokale Ordner werden über die Android-Dateiauswahl freigegeben. Downloads laufen zunächst im Android-DownloadManager; Rocky überträgt die fertige Datei beim geöffneten Browser. Ist der Browser geschlossen, beim nächsten Öffnen. Bei Android 8/9 liegt der Standard im App-Downloadordner.")
+            .setNegativeButton("Schließen",null).setPositiveButton("Ordner auswählen",(d,i)->{
+                try{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    startActivityForResult(intent,DOWNLOAD_FOLDER_REQUEST);
+                }catch(Exception e){toast("Dateiauswahl nicht verfügbar.");}
+            }).setNeutralButton("Standard Downloads",(d,i)->{toast(destinations.reset()?"Standardordner wiederhergestellt.":"Einstellung konnte nicht geändert werden.");}).show();
+    }
     private static final class DownloadRow {
-        long id,bytes,total;int status;String title,mime;
-        boolean complete(){return status==DownloadManager.STATUS_SUCCESSFUL;}
+        long id,bytes,total;int status;String title,mime;DownloadDestinations.Job job;
+        boolean sourceReady(){return status==DownloadManager.STATUS_SUCCESSFUL;}
+        boolean complete(){return job==null?sourceReady():job.state==DownloadDestinations.DONE;}
         String detail(android.content.Context context){
             String state=status==DownloadManager.STATUS_PENDING?"Wartet":status==DownloadManager.STATUS_RUNNING?"Lädt":status==DownloadManager.STATUS_PAUSED?"Pausiert":complete()?"Fertig":status==DownloadManager.STATUS_FAILED?"Fehlgeschlagen":"Nicht mehr verfügbar";
+            if(job!=null){
+                if(job.state==DownloadDestinations.DONE)state="Fertig · "+job.label;
+                else if(job.state==DownloadDestinations.COPYING)state="Übergabe läuft · "+job.label;
+                else if(job.state==DownloadDestinations.ERROR)state="Übergabe/Download fehlgeschlagen · "+job.label;
+                else if(sourceReady())state="Übergabe ausstehend · "+job.label;
+                else state+=" · "+job.label;
+            }
             int pct=DownloadIndex.percent(bytes,total);
             return state+(total>0?" · "+android.text.format.Formatter.formatFileSize(context,total):bytes>0?" · "+android.text.format.Formatter.formatFileSize(context,bytes):"")+(pct>=0&&!complete()?" · "+pct+" %":"");
         }
@@ -1074,8 +1103,14 @@ public final class MainActivity extends Activity {
                 r.status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));r.bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));r.total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
                 byId.put(r.id,r);
             }
-        }catch(Exception e){toast("Downloadstatus konnte nicht gelesen werden.");return rows;}
-        for(long id:ids){DownloadRow r=byId.get(id);if(r!=null)rows.add(r);else{r=new DownloadRow();r.id=id;r.title="Download nicht mehr verfügbar";r.total=-1;r.bytes=-1;rows.add(r);}}
+        }catch(Exception e){toast("Downloadstatus konnte nicht gelesen werden.");}
+        for(long id:ids){
+            DownloadRow r=byId.get(id);
+            if(r==null){r=new DownloadRow();r.id=id;r.title="Download nicht mehr verfügbar";r.total=-1;r.bytes=-1;}
+            r.job=destinations.job(id);
+            if(r.job!=null){r.title=r.job.name;r.mime=r.job.mime;if(r.job.state==DownloadDestinations.DONE){r.bytes=r.job.size;r.total=r.job.size;}}
+            rows.add(r);
+        }
         return rows;
     }
     private void showDownloads(){
@@ -1092,20 +1127,31 @@ public final class MainActivity extends Activity {
             }
             list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels));
         };
-        Runnable reload=()->{all.clear();all.addAll(queryDownloads());render.run();};
-        body.addView(button("Aktualisieren",reload));
+        Runnable reload=()->{startDownloadPoll();all.clear();all.addAll(queryDownloads());render.run();};
+        LinearLayout downloadControls=line(false);addAction(downloadControls,button("Aktualisieren",reload));
+        if(destinations.hasPending())addAction(downloadControls,button("Offene Übergaben anzeigen",()->{destinations.restorePending();reload.run();}));
+        body.addView(horizontal(downloadControls));
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(android.text.Editable e){}});
         filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> v,View x,int i,long id){render.run();}public void onNothingSelected(AdapterView<?> v){}});
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(body).setNegativeButton("Schließen",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(body).setNeutralButton("Zielordner",(d,w)->showDownloadFolderSettings()).setNegativeButton("Schließen",null).create();
         list.setOnItemClickListener((v,row,i,id)->{
             if(i<0||i>=visible.size())return;DownloadRow selected=visible.get(i);
-            String[] options=selected.complete()?new String[]{"Datei öffnen","Nur aus Liste entfernen"}:new String[]{"Nur aus Liste entfernen"};
-            new AlertDialog.Builder(this).setTitle(selected.title).setItems(options,(a,j)->{
-                if(selected.complete()&&j==0){openDownload(selected.id);return;}
-                new AlertDialog.Builder(this).setTitle("Listeneintrag entfernen?").setMessage("Die Datei bleibt erhalten. Ein laufender Download wird nicht abgebrochen.").setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
-                    getSharedPreferences("rocky-downloads",MODE_PRIVATE).edit().putString("ids",DownloadIndex.remove(downloadIds(),selected.id)).apply();reload.run();
-                }).show();
-            }).show();
+            List<String> options=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
+            if(selected.complete()||selected.sourceReady()){options.add(selected.complete()?"Datei öffnen":"Zwischendatei öffnen");actions.add(()->openDownload(selected.id));}
+            if(selected.job!=null&&selected.job.state==DownloadDestinations.ERROR&&selected.sourceReady()){
+                options.add("Übergabe erneut versuchen");actions.add(()->{
+                    DownloadDestinations.Folder original=new DownloadDestinations.Folder(selected.job.tree,selected.job.label);
+                    DownloadDestinations.Folder target=destinations.usable(original)?original:destinations.current();
+                    if(!target.custom()||!destinations.usable(target)){toast("Bitte zuerst einen gültigen Zielordner wählen.");return;}
+                    new AlertDialog.Builder(this).setTitle("Erneut übertragen?").setMessage("Ziel: "+target.label+"\nVorhandene Dateien werden nicht überschrieben; die Zwischendatei bleibt bei Fehlern erhalten.").setNegativeButton("Abbrechen",null).setPositiveButton("Übertragen",(d,i2)->{
+                        if(destinations.retry(selected.id,target)){startDownloadPoll();reload.run();}else toast("Übergabe konnte nicht neu vorgemerkt werden.");
+                    }).show();
+                });
+            }
+            options.add("Nur aus Liste entfernen");actions.add(()->new AlertDialog.Builder(this).setTitle("Listeneintrag entfernen?").setMessage("Die Datei bleibt erhalten. Ein laufender Download und seine Zielordner-Übergabe werden nicht abgebrochen.").setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
+                destinations.forgetFromList(selected.id);reload.run();
+            }).show());
+            new AlertDialog.Builder(this).setTitle(selected.title).setItems(options.toArray(new String[0]),(a,j)->actions.get(j).run()).show();
         });
         dialog.show();reload.run();
     }
@@ -1113,7 +1159,8 @@ public final class MainActivity extends Activity {
         if(!DownloadIndex.read(downloadIds()).contains(id))return;
         try{
             DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-            Uri uri=dm.getUriForDownloadedFile(id);String mime=dm.getMimeTypeForDownloadedFile(id);
+            DownloadDestinations.Job job=destinations.job(id);
+            Uri uri=job!=null&&job.state==DownloadDestinations.DONE?Uri.parse(job.document):dm.getUriForDownloadedFile(id);String mime=job!=null?job.mime:dm.getMimeTypeForDownloadedFile(id);
             if(uri==null||!"content".equals(uri.getScheme())){toast("Datei nicht verfügbar.");return;}
             Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"application/octet-stream":mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(view,"Datei öffnen"));
@@ -1122,17 +1169,25 @@ public final class MainActivity extends Activity {
     private void confirmDownload(String url,String disposition,String mime,long size){
         if(BrowserPolicy.webUri(url)==null){toast("Dieser Downloadtyp wird noch nicht unterstützt.");return;}
         String guessed=URLUtil.guessFileName(url,disposition,mime);
-        String name=System.currentTimeMillis()+"-"+BrowserPolicy.safeFilename(guessed);
+        DownloadDestinations.Folder folder=destinations.current();
+        if(folder.custom()&&(!destinations.usable(folder)||!destinations.canQueue())){toast("Zielordner nicht verfügbar oder zu viele offene Übergaben. Bitte Einstellung prüfen.");return;}
+        String name=System.currentTimeMillis()+"-"+(folder.custom()?java.util.UUID.randomUUID().toString().substring(0,8)+"-":"")+BrowserPolicy.safeFilename(guessed);
         String detail=BrowserPolicy.isHttp(url)?"\nHTTP ist unverschlüsselt.":"";
-        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(name+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
+        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(name+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nZielordner: "+folder.label+(folder.custom()?" (Übergabe bei geöffnetem Browser)":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Download",(d,w)->{
                 try{
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url)).setTitle(name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     if(mime!=null&&!mime.isEmpty())req.setMimeType(mime);
-                    if(Build.VERSION.SDK_INT>=29)req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);else req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name);
+                    if(folder.custom()){
+                        if(!destinations.usable(folder)||!destinations.canQueue()){toast("Zielordner nicht mehr verfügbar.");return;}
+                        destinations.stage(req,name);
+                    }else if(Build.VERSION.SDK_INT>=29)req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);else req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name);
                     long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
-                    getSharedPreferences("rocky-downloads",MODE_PRIVATE).edit().putString("ids",DownloadIndex.add(downloadIds(),id)).apply();
-                    toast(Build.VERSION.SDK_INT>=29?"Download gestartet.":"Download im App-Dateiordner gestartet.");
+                    if(!destinations.remember(id,folder,name,mime)){
+                        toast("Download gestartet, aber Zielregistrierung fehlgeschlagen. Datei bleibt im ursprünglichen Downloadordner.");return;
+                    }
+                    if(folder.custom()){startDownloadPoll();toast("Download gestartet. Zielordner-Übergabe folgt.");}
+                    else toast(Build.VERSION.SDK_INT>=29?"Download gestartet.":"Download im App-Dateiordner gestartet.");
                 }catch(Exception e){toast("Download konnte nicht gestartet werden.");}
             }).show();
     }
@@ -1142,9 +1197,9 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){saveSession();foreground=false;cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
+    @Override protected void onPause(){saveSession();foreground=false;if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
     @Override protected void onStop(){super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
-    @Override protected void onResume(){super.onResume();foreground=true;if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
+    @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
         saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
