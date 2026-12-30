@@ -133,3 +133,6 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 
 - [x] Normaler Adressdialog: private IPv4-Geräte-Literale ohne Protokoll direkt HTTP; TLS und Privatfenster unverändert.
 - [ ] Realer DBFM-Gerätetest und signierten automatischen Dev-Build bestätigen.
+
+- [x] Uptodown-Vorbereitung: originales 512×512 Icon, GPL/Quellen/Notice-URLs und [Datenschutzerklärung](../PRIVACY.md) bereitgestellt, persönliche Kontaktdaten explizit bestätigt. Keine Store-Einreichung durch Assistent.
+- [ ] Nutzer prüft Listing und Store-Review; F-Droid-Lizenz-/Build-Anforderungen separat.

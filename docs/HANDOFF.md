@@ -212,3 +212,10 @@ Basis `99cd37f841784a4c2015fcada188b3d7bba021a0` / Tree `1ba942d79629dc3460d52ba
 - [x] BrowserPolicy: ausschließlich kanonische RFC1918 IPv4-Literale ohne Scheme im normalen Adressfeld erhalten HTTP als Startprotokoll; Port/Pfad/Query/Fragment bleiben erhalten. Keine DNS-Auflösung, Probe oder TLS-Abstufung. HTTPS ausdrücklich unverändert, öffentlicher IP-/Domainstandard HTTPS; Privatfenster ruft Auflösung mit allowLocalHttp=false auf. Bestehende sichtbare HTTP-Warnung, TLS-Prüfung, Autofill-/Mixed-Content-Regeln bleiben unverändert.
 - [x] Unit-Tests für RFC1918-Grenzen, Nutzerangaben, Ports, Domains mit scheinbarer IP, private HTTPS-Auflösung und fehlerhafte Eingaben ergänzt; statischer Review. Kein manueller Build/Actions-Start. Main bleibt unangetastet.
 - [ ] Automatischen Dev-Run und signierte APK prüfen; echter DBFM-Aufruf im normalen Tab über Eingabe 192.168.4.1 ohne Protokoll durch Nutzer, öffentliche Domain und explizites HTTPS kontrollieren.
+
+
+## 30.12.2026 – Uptodown / Datenschutz
+- [x] #26 verifiziert grün, 140 Unit-Tests, signierte APK (unveränderte Signatur) und Release-Digests bestätigt. Nutzer hat APK installiert; DBFM-Gerätetest offen.
+- [x] Nutzer legt Uptodown-Eintrag selbst an; originales Vektor-Icon als PNG 512×512 und passende GPL-3.0-only Lizenz-/Quellcode-/Notice-Links bereitgestellt. Keine Store-Veröffentlichung durch Assistent.
+- [x] App-Manifest, Gradle-Abhängigkeit, lokale Daten-/Session-/Download-/Autofill-Pfade, WebView/Privatmodus, externe URLs und Quelltextabruf des Build #26 geprüft. Öffentlich verlinkbare zweisprachige Datenschutzerklärung in PRIVACY.md mit vom Nutzer ausdrücklich bestätigtem Verantwortlichen und Kontakt. Keine Browsercode-/Signaturänderung; Main unverändert.
+- [ ] Nutzer trägt Link in Uptodown ein; Review des Stores und weitere Angaben/prüfpflichtige Details noch offen. Automatische CI bei Dev-Push prüfen, keine manuelle Action.

@@ -80,3 +80,7 @@ Beim Tippen in die Adressleiste zeigt Rocky bis zu sechs passende, bereits besuc
 
 ### Desktop-Modus
 Der Menüpunkt zeigt „Desktop-Modus: EIN/AUS“ für den aktuellen Tab. Umschalten lädt die Seite erneut, ohne Cookies oder Anmeldedaten zu löschen. Die breite Darstellung verwendet eine native WebView mit 1280 dp Zielbreite, gleichmäßig auf die sichtbare Smartphone-Fläche verkleinert. Androids breite Viewport-/Meta-Auswertung ist dabei abgeschaltet (WebView-Steuerbreite bestimmt die CSS-Layoutbreite); bei sehr schmalen oder hochauflösenden Fenstern gelten Speichergrenzen. Im Mobilmodus gilt wieder die normale WebView-Größe. Unter Developer Tools → Seiteninfo stehen die gemessene Layoutbreite, der Desktop-CSS-Breakpoint und ggf. der Zoom. Webseiten können eigene Layoutbedingungen anwenden, deshalb ist eine mit Chrome identische Darstellung nicht für jede Seite garantiert. Gerätetest offen.
+
+
+## Datenschutz / Privacy
+[Datenschutzerklärung (Deutsch / English)](PRIVACY.md) – Informationen über lokale Browserdaten, Websites, Suchmaschinen, Systemdienste und Entwicklerkontakt.
