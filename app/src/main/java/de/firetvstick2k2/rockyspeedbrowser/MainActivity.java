@@ -228,6 +228,7 @@ public final class MainActivity extends Activity {
         menuAction(m,"Lesezeichen",true,()->showList(true));
         menuAction(m,"Verlauf",true,()->showList(false));
         menuAction(m,"Downloads",true,this::showDownloads);
+        menuAction(m,"Privates Fenster",!clearingData,this::openPrivateWindow);
         menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
@@ -236,6 +237,16 @@ public final class MainActivity extends Activity {
         menuAction(m,"Einstellungen",true,this::showSettings);
         menuAction(m,"Über Rocky Speed Browser",true,this::showAbout);
         m.show();
+    }
+    private void openPrivateWindow(){
+        if(clearingData||destroyed)return;
+        if(Build.VERSION.SDK_INT<28){toast("Privatmodus benötigt Android 9 oder neuer.");return;}
+        new AlertDialog.Builder(this).setTitle("Privates Fenster")
+            .setMessage("Separates HTTPS-Fenster ohne Rocky-Verlauf, Lesezeichen, Autofill oder Downloads. Beim Verlassen wird die Sitzung geschlossen und ihr eigener Webseitenspeicher bereinigt. Webseiten und Netzanbieter können deinen Besuch weiterhin erkennen. Bei einem Absturz wird vor dem nächsten Start erneut bereinigt.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Öffnen",(d,i)->{
+                try{startActivity(new Intent(this,PrivateBrowserActivity.class).putExtra(PrivateBrowserActivity.SEARCH_ENGINE,sessionStore.searchEngine().name()));}
+                catch(Exception e){toast("Privates Fenster nicht verfügbar.");}
+            }).show();
     }
     private void saveSession(){
         if(sessionStore==null||destroyed||active()==null)return;

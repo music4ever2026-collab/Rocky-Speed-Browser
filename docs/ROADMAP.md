@@ -73,3 +73,9 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Gerätetest Suchmaschine, Neustart nach Alle Tabs schließen, PiP-Eintritt/Zurück/Schließen sowie kein normales Hintergrund-Abspielen.
 - [ ] Eigenständiger Privatmodus mit isolierter WebView-Sitzung und überprüfter Löschung; nur auf unterstützten Geräten.
 - [ ] Download-Zielordner über Android-Speicherauswahl; Standard Downloads.
+
+### Privates Fenster (getrennte Vorschau)
+- [x] Eigenständiger, nicht exportierter Android-Prozess mit festem separatem WebView-Verzeichnis; Android 9+.
+- [x] Vollständige unterstützte Browsing-Data-Löschung vor jeder neuen Sitzung und nach Schließen, keine Navigation vor Rückmeldung. Bei fehlender Funktion geschlossen bleiben.
+- [x] Keine normale History/Tab/Favoriten/Cookie-Prefs; keine Downloads, Autofill, Dateiauswahl oder unsichere URLs; Screenshot-Schutz.
+- [ ] Gerätetest mit getrennten Cookies und localStorage, normaler Login bleibt, privater Neustart ohne vorige Sitzung; Schließen/Home/Absturz und Prozessneustart.
