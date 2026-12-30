@@ -92,3 +92,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Echter Android-Test auf normaler Seite und seiteninternem Scroller, Fingerzoom, Video-Vollbild, Aus-/Einschalter.
 
 - [x] Normale WebView-Cookies ausdrücklich nach Seitenladen und beim Verlassen speichern; parallele Anfragen zusammenfassen, kein automatisches Akzeptieren oder Umgehen der Webseite. Andre bestätigte Cookies EIN. [ ] Google-Auswahl (annehmen oder ablehnen) nach normalem Neustart sowie GitHub-Login am Gerät erneut prüfen.
+
+### APK-Öffnen
+- [x] Explizite Android-Paketinstallationsübergabe für fertige APK-Downloads, normale Quellfreigabe, Android-Standard-App statt erzwungener Programmauswahl und separate System-Installationsbestätigung.
+- [ ] Gerätetest mit eigener signierter APK bei fehlender/erteilter Freigabe und Abbruch; Nicht-APK-Downloads prüfen.

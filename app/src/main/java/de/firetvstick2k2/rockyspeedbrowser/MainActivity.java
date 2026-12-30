@@ -1170,7 +1170,10 @@ public final class MainActivity extends Activity {
         list.setOnItemClickListener((v,row,i,id)->{
             if(i<0||i>=visible.size())return;DownloadRow selected=visible.get(i);
             List<String> options=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
-            if(selected.complete()||selected.sourceReady()){options.add(selected.complete()?"Datei öffnen":"Zwischendatei öffnen");actions.add(()->openDownload(selected.id));}
+            boolean apk=DownloadOpenPolicy.isApk(selected.title,selected.mime);
+            if(selected.complete()||(!apk&&selected.sourceReady())){
+                options.add(apk?"APK installieren":selected.complete()?"Datei öffnen":"Zwischendatei öffnen");actions.add(()->openDownload(selected.id));
+            }
             if(selected.job!=null&&selected.job.state==DownloadDestinations.ERROR&&selected.sourceReady()){
                 options.add("Übergabe erneut versuchen");actions.add(()->{
                     DownloadDestinations.Folder original=new DownloadDestinations.Folder(selected.job.tree,selected.job.label);
@@ -1191,13 +1194,37 @@ public final class MainActivity extends Activity {
     private void openDownload(long id){
         if(!DownloadIndex.read(downloadIds()).contains(id))return;
         try{
+            DownloadRow row=null;for(DownloadRow candidate:queryDownloads())if(candidate.id==id){row=candidate;break;}
+            if(row==null||(!row.complete()&&!row.sourceReady())){toast("Datei noch nicht verfügbar.");return;}
+            boolean apk=DownloadOpenPolicy.isApk(row.title,row.mime);
+            if(apk&&!row.complete()){toast("Bitte auf die vollständige Dateiübertragung warten.");return;}
             DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-            DownloadDestinations.Job job=destinations.job(id);
-            Uri uri=job!=null&&job.state==DownloadDestinations.DONE?Uri.parse(job.document):dm.getUriForDownloadedFile(id);String mime=job!=null?job.mime:dm.getMimeTypeForDownloadedFile(id);
+            DownloadDestinations.Job job=row.job;
+            Uri uri=job!=null&&job.state==DownloadDestinations.DONE?Uri.parse(job.document):dm.getUriForDownloadedFile(id);
             if(uri==null||!"content".equals(uri.getScheme())){toast("Datei nicht verfügbar.");return;}
-            Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"application/octet-stream":mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(view,"Datei öffnen"));
+            String mime=apk?DownloadOpenPolicy.APK_MIME:row.mime==null?"application/octet-stream":row.mime;
+            if(apk){
+                if(!getPackageManager().canRequestPackageInstalls()){
+                    new AlertDialog.Builder(this).setTitle("APK installieren")
+                        .setMessage("Android erlaubt Rocky noch nicht, App-Installationen anzufragen. Nur APKs aus vertrauenswürdigen Quellen installieren. Du kannst Rocky in den Systemeinstellungen ausdrücklich freigeben. Danach bitte die APK erneut antippen; es wird nichts automatisch installiert.")
+                        .setNegativeButton("Abbrechen",null).setPositiveButton("Android-Einstellungen",(d,w)->{
+                            try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
+                            catch(Exception e){toast("Einstellung nicht verfügbar. Bitte APK im Dateimanager öffnen.");}
+                        }).show();
+                    return;
+                }
+                // The user explicitly tapped "APK installieren"; Android handles app choice and installation confirmation.
+                launchDownloadedFile(uri,mime,true);
+            }else launchDownloadedFile(uri,mime,false);
         }catch(Exception e){toast("Datei konnte nicht geöffnet werden.");}
+    }
+    private void launchDownloadedFile(Uri uri,String mime,boolean apk){
+        try{
+            Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
+                .setClipData(ClipData.newRawUri("Download",uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Do not force a chooser: Android may offer and remember the user\u2019s preferred handler.
+            startActivity(view);
+        }catch(Exception e){toast(apk?"Paketinstaller nicht verfügbar. Bitte APK im Dateimanager öffnen.":"Datei konnte nicht geöffnet werden.");}
     }
     private void confirmDownload(String url,String disposition,String mime,long size){
         if(BrowserPolicy.webUri(url)==null){toast("Dieser Downloadtyp wird noch nicht unterstützt.");return;}
