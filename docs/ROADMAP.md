@@ -63,3 +63,5 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Separater inaktiver Chrome-HTML-Import über Dateiauswahl, Ordnerpfade, Bestätigung vor Ersatz.
 - [ ] Android-Gerätetest: Downloadfortschritt/Datei öffnen/Entfernen und Datei im Explorer noch vorhanden, Update mit vorhandenen Favoriten, verschachtelte Ordner/Neustart und echte Chrome-Exportdatei.
 - [ ] Optional später: Bild-in-Bild für normale Videos nach abgestimmtem Umfang; keine direkte Google-Lesezeichensynchronisation zugesagt.
+
+- [x] Favoritenlisten in Rocky und Chrome-Import kompakt nach Name (Domain als Ersatz), keine langen URLs in Listenzeilen. #11 Import/Ordneransicht von Andre am Gerät bestätigt; neue Darstellung nach Update testen.

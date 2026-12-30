@@ -883,9 +883,9 @@ public final class MainActivity extends Activity {
             labels.add("📁 "+f.substring(f.lastIndexOf('/')+1));actions.add(()->showBookmarkFolder(f,imported));
         }
         for(BrowserStore.Entry entry:entries)if(entry.folder.equals(path)){
-            labels.add(entry.label());actions.add(()->{
+            labels.add(BookmarkFolders.displayTitle(entry.title,entry.url));actions.add(()->{
                 if(imported){navigate(entry.url);return;}
-                new AlertDialog.Builder(this).setTitle(entry.title.isEmpty()?entry.url:entry.title)
+                new AlertDialog.Builder(this).setTitle(BookmarkFolders.displayTitle(entry.title,entry.url))
                     .setItems(new String[]{"Öffnen","In Ordner verschieben","Entfernen"},(d,i)->{
                         if(i==0)navigate(entry.url);
                         else if(i==1)chooseFolder("In Ordner verschieben",folder->{store.moveBookmark(entry.url,folder);showBookmarkFolder(folder,false);});

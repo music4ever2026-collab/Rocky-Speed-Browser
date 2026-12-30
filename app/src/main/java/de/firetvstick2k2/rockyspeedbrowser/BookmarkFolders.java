@@ -5,6 +5,14 @@ import java.util.regex.*;
 /** Bounded, inert parser for the Netscape bookmark export format. Never evaluates HTML. */
 final class BookmarkFolders {
     static final int MAX_BYTES=2_000_000, MAX_IMPORT=512, MAX_DEPTH=8;
+    /** Display only the saved name; never use the full URL as a list caption. */
+    static String displayTitle(String title,String url){
+        String label=title==null?"":title.trim().replaceAll("\\s+"," ");
+        String lower=label.toLowerCase(Locale.ROOT);
+        if(!label.isEmpty()&&!label.equals(url)&&!lower.startsWith("http://")&&!lower.startsWith("https://"))return label;
+        java.net.URI uri=BrowserPolicy.webUri(url);
+        return uri==null?"Lesezeichen":uri.getHost();
+    }
     static String name(String raw){
         if(raw==null)return null;String s=raw.trim();
         if(s.isEmpty()||s.length()>64||s.contains("/")||s.chars().anyMatch(c->c<32||c==127))return null;
