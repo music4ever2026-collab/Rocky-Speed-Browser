@@ -142,3 +142,5 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Neutrale Screenshots, unabhängiger Rebuild/Signaturvergleich, transitive Lizenz- und Buildserverprüfung; stabile maschinenlesbare Release-Versionierung für automatische Updates. Kein Antrag abgeschickt.
 
 - [x] Gradle 9.6.0 versions-/checksumgepinnt für F-Droid-Runner; 16 statisch deklarierte Maven-POMs Apache-2.0, siehe [DEPENDENCIES.md](fdroid/DEPENDENCIES.md). Unabhängiger Builder und tatsächlich aufgelöste Artefakte noch nicht verifiziert.
+
+- [x] F-Droid: drei echte neutrale Nutzer-Screenshots (Startseite, Tabs, Menü) für DE/EN Fastlane, 955×2048 JPEG unverändert; tatsächlichen Candidate-Tag mit Screenshots nach CI verifizieren.

@@ -1,0 +1,1 @@
+Added F-Droid packaging documentation, English and German store descriptions, the original app icon, and a pinned Gradle toolchain. Browser functionality is unchanged.

@@ -1,0 +1,1 @@
+F-Droid-Buildanleitung, deutsche und englische Store-Beschreibungen, Original-App-Icon und festgelegte Gradle-Version ergänzt. Browserfunktionen unverändert.

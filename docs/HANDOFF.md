@@ -233,3 +233,11 @@ Basis `99cd37f841784a4c2015fcada188b3d7bba021a0` / Tree `1ba942d79629dc3460d52ba
 - [ ] Echte neutrale Screenshots, vollständige transitive Lizenz-/Toolchainprüfung, unabhängige Reproduktion sowie finale F-Droid-Metadaten/Versionsautomatik und signaturkompatiblen Vertriebsweg sicherstellen. Uptodown #26 nicht ändern.
 
 - [x] Statische rekursive POM-Lizenzprüfung (16 veröffentlichte Maven-POMs, Apache-2.0; Gradle-Variantenauswahl/Scanner noch offen), dokumentiert in docs/fdroid/DEPENDENCIES.md. Gradle-9.6.0-Distribution-Pin mit verifiziertem offiziellem SHA-256 als Textdatei; F-Droid-Wrapper liest diese, keine Wrapper-JAR/CI-Änderung. #28 bleibt Referenz; endgültiger Kandidat nach CI einschließlich neuer Metadaten/Pin festlegen.
+
+
+## 30.12.2026 – F-Droid Screenshots
+- [x] Nutzer übermittelt drei neutrale echte Ansichten ausdrücklich zur Store-Vorbereitung (Startseite, Tabs, Menü); keine Google-/Drittanbieterinhalte, Kontodaten oder EXIF. Originalbilder JPEG 955×2048, keine Bearbeitung. Identische 3 Bilder in en-US und de-DE, echte deutsche App-UI; nur Store-Metadaten.
+  - 1.jpg: 124038 Byte, SHA256 `d3c212b1de6f517870bf9b5e00041a1e1982c5a83d348b7a540021df78129684`, Git-Blob `405c1d0b0c697992af16518bf8d32653760aeb91`.
+  - 2.jpg: 113419 Byte, SHA256 `417b1f2e273144e6a2ccf4fa53549c86756f4f89e16f1b5d16bf386498a726df`, Git-Blob `f7a604ab39f751cc05efaa02d3555383ee5dbc02`.
+  - 3.jpg: 130065 Byte, SHA256 `c6ace16621b0560bb9734c8aa034913effc09c6b6435e55f127cef6294fa6496`, Git-Blob `94f88c6ead4fea83fd3f336683c0a9358dd3293e`.
+- [x] #29 grün, Release-Tag und Prüfsummen; Basis `d2bb3c8db12c1684e07849834924b2ef2573038b`, Baum `243e8e904f869b7e143a8226c934b4ede1e7b897`, Main `a5edbb974fad0b71666f2dca26fd6666a64d6de3`. #29 enthält Fastlane-Texte und Gradle-Pin vor den Screenshots. #28 bleibt dokumentierter Referenzentwurf; Kandidat mit Screenshots nach automatischem Dev-CI verifizieren, YAML-Version und Commit vor Einreichung gemeinsam aktualisieren. Kein manueller Build, keine App-Code-/Signatur-/Workflowänderung; keine F-Droid-Einreichung.
