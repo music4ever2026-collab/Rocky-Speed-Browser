@@ -110,3 +110,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 ### Externe Links als eigene App
 - [x] Normale Rocky-MainActivity in eigenem Android-Task starten/reaktivieren (singleTask), keine Custom-Tab-Oberfläche. Vorhandene Link- und Tab-Verarbeitung unverändert.
 - [ ] Gerätetest mit ChatGPT und anderen Apps im kalten/warmen Start, App-Wechsel, Privatmodus und PiP. Apps, die nicht an Android übergeben, bleiben außerhalb unserer Kontrolle.
+
+### Adressvorschläge
+- [x] Lokale Vorschläge aus bereits besuchten Seiten beim Tippen; bis sechs Treffer, Domain zuerst, Titel/Pfad, explizite Auswahl.
+- [x] Kein Netz-Prefetch, keine fremden Konten, Verlauf AUS und Löschen respektiert; Privatmodus unverändert.
+- [ ] Echter Gerätetest, insbesondere Tastatur/Scrollen/Verlauf-AUS.

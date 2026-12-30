@@ -64,6 +64,17 @@ public class BrowserPrivacySettingsTest {
         assertEquals(0,lists.reads);assertEquals(0,lists.writes);
         assertEquals("old history",lists.data.get("history"));assertEquals("old bookmarks",lists.data.get("bookmarks"));
     }
+    @Test public void historySuggestionsDoNotReadListsWhenHistoryDisabledOrInputEmpty(){
+        Preferences settingsPrefs=new Preferences(), lists=new Preferences();
+        lists.data.put("history","old history");
+        BrowserPrivacySettings settings=new BrowserPrivacySettings(settingsPrefs.prefs);
+        BrowserStore store=new BrowserStore(lists.prefs,settings);
+        settings.setRecordHistory(false);
+        assertTrue(store.suggestHistory("git").isEmpty());assertEquals(0,lists.reads);
+        settings.setRecordHistory(true);
+        assertTrue(store.suggestHistory(" ").isEmpty());assertEquals(0,lists.reads);
+        assertEquals(0,lists.writes);
+    }
     @Test public void explicitHistoryClearDoesNotEraseBookmarksOrPrivacyChoices(){
         Preferences settingsPrefs=new Preferences(),lists=new Preferences();
         lists.data.put("history","old history");lists.data.put("bookmarks","old bookmarks");

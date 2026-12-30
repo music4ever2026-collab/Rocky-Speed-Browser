@@ -16,6 +16,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,6 +55,10 @@ public final class MainActivity extends Activity {
     private EditText findText;
     private TextView findCount;
     private EditText address;
+    private ScrollView addressSuggestions;
+    private LinearLayout addressSuggestionRows;
+    private boolean updatingAddress;
+    private final Runnable suggestAddress=this::showAddressSuggestions;
     private TextView status;
     private ProgressBar progress;
     private Button tabCount,restoreToolbar;
@@ -183,6 +190,19 @@ public final class MainActivity extends Activity {
         Button menu=compactButton("☰","Browser-Menü",()->{});menu.setOnClickListener(v->browserMenu(menu));
         compactRow.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
         chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
+        addressSuggestions=new ScrollView(this);addressSuggestions.setFillViewport(false);addressSuggestions.setBackground(box(PANEL,BLUE));
+        addressSuggestionRows=line(true);addressSuggestions.addView(addressSuggestionRows,new ScrollView.LayoutParams(-1,-2));
+        chrome.addView(addressSuggestions,new LinearLayout.LayoutParams(-1,0));addressSuggestions.setVisibility(View.GONE);
+        address.setOnFocusChangeListener((v,focused)->{if(!focused)dismissAddressSuggestions();});
+        address.addTextChangedListener(new TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){}
+            @Override public void afterTextChanged(Editable value){
+                dismissAddressSuggestions();
+                if(!updatingAddress&&canSuggestAddress()&&!value.toString().trim().isEmpty())
+                    address.postDelayed(suggestAddress,120);
+            }
+        });
         findBar=line(false);findBar.setGravity(Gravity.CENTER_VERTICAL);findBar.setPadding(0,dp(4),0,0);
         findText=new EditText(this);findText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);findText.setSingleLine(true);findText.setTextSize(14);findText.setTextColor(TEXT);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
         findText.setInputType(InputType.TYPE_CLASS_TEXT);findText.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -230,6 +250,7 @@ public final class MainActivity extends Activity {
         menu.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{action.run();return true;});
     }
     private void browserMenu(View anchor){
+        dismissAddressSuggestions();
         Tab t=active();boolean web=t!=null&&t.web!=null;
         boolean url=t!=null&&BrowserPolicy.webUri(t.url)!=null;
         PopupMenu m=new PopupMenu(this,anchor);
@@ -252,6 +273,7 @@ public final class MainActivity extends Activity {
         m.show();
     }
     private void openPrivateWindow(){
+        dismissAddressSuggestions();
         if(clearingData||destroyed)return;
         if(Build.VERSION.SDK_INT<28){toast("Privatmodus benötigt Android 9 oder neuer.");return;}
         new AlertDialog.Builder(this).setTitle("Privates Fenster")
@@ -301,6 +323,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void showSettings(){
+        dismissAddressSuggestions();
         Tab t=active();boolean web=t!=null&&t.web!=null;
         String[] entries={
             "Startseite festlegen",
@@ -407,9 +430,9 @@ public final class MainActivity extends Activity {
     private void historySettings(){
         boolean enabled=privacy.recordHistory();
         new AlertDialog.Builder(this).setTitle("Verlauf speichern")
-            .setMessage(enabled?"Nach dem Ausschalten werden keine neuen Einträge in der gespeicherten Verlaufsliste hinzugefügt. Alte Einträge, offene Tabs und Lesezeichen bleiben erhalten.":"Besuchte HTTP(S)-Adressen und Titel werden wieder lokal in der Verlaufsliste gespeichert. Keine Cloud-Synchronisierung.")
+            .setMessage(enabled?"Nach dem Ausschalten werden keine neuen Verlaufseinträge gespeichert und keine Adressvorschläge aus dem Verlauf angezeigt. Alte Einträge, offene Tabs und Lesezeichen bleiben erhalten.":"Besuchte HTTP(S)-Adressen und Titel werden wieder lokal in der Verlaufsliste gespeichert. Keine Cloud-Synchronisierung.")
             .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
-                privacy.setRecordHistory(!enabled);toast(enabled?"Verlauf speichern AUS":"Verlauf speichern EIN");
+                privacy.setRecordHistory(!enabled);dismissAddressSuggestions();toast(enabled?"Verlauf speichern AUS":"Verlauf speichern EIN");
             }).show();
     }
     private void persistNormalCookies(){
@@ -433,7 +456,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Verlauf löschen?")
             .setMessage("Löscht die gespeicherte Verlaufsliste und den Vor-/Zurück-Verlauf aktuell geöffneter Tabs. Lesezeichen, Cookies, Webseitenspeicher und gesicherte Tab-Adressen bleiben erhalten.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{
-                store.clearHistory();
+                dismissAddressSuggestions();store.clearHistory();
                 for(Tab t:tabs)if(t.web!=null)t.web.clearHistory();
                 toast("Verlauf gelöscht.");
             }).show();
@@ -447,7 +470,7 @@ public final class MainActivity extends Activity {
         }
         showToolbar();Tab t=active();
         if(t!=null){
-            address.clearFocus();address.setText(t.url);
+            address.clearFocus();setAddressText(t.url);
             if(t.pendingRestore)showParkedPage(t);else showHome();
             refresh();saveSession();
         }
@@ -661,6 +684,7 @@ public final class MainActivity extends Activity {
     }
     private void switchTab(int index){switchTab(index,true);}
     private void switchTab(int index,boolean loadPending){
+        dismissAddressSuggestions();
         if(index<0||index>=tabs.size())return;
         if(pullHost!=null)pullHost.cancelGesture();
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
@@ -670,7 +694,7 @@ public final class MainActivity extends Activity {
         if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));t.web.onResume();}
         else if(loadPending&&t.pendingRestore){t.pendingRestore=false;navigate(t.url);return;}
         else showHome();
-        address.clearFocus();address.setText(t.url);refresh();saveSession();
+        address.clearFocus();setAddressText(t.url);refresh();saveSession();
     }
     private void closeTab(int index){
         if(index<0||index>=tabs.size())return;
@@ -716,22 +740,64 @@ public final class MainActivity extends Activity {
         String configured=sessionStore.homeUrl();if(!configured.isEmpty()){showToolbar();navigate(configured);return;}
         hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();dispose(t);
         t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.desktop=false;t.pendingRestore=false;
-        showHome();address.clearFocus();address.setText("");refresh();saveSession();
+        showHome();address.clearFocus();setAddressText("");refresh();saveSession();
+    }
+    private void setAddressText(String value){
+        updatingAddress=true;
+        try{address.setText(value);}finally{updatingAddress=false;}
+    }
+    private boolean canSuggestAddress(){
+        return foreground&&!destroyed&&!clearingData&&customView==null&&privacy!=null&&privacy.recordHistory()
+            &&address!=null&&address.hasFocus()&&address.hasWindowFocus()&&compactRow.getVisibility()==View.VISIBLE;
+    }
+    private void dismissAddressSuggestions(){
+        if(address!=null)address.removeCallbacks(suggestAddress);
+        if(addressSuggestions!=null)addressSuggestions.setVisibility(View.GONE);
+        if(addressSuggestionRows!=null)addressSuggestionRows.removeAllViews();
+    }
+    private void showAddressSuggestions(){
+        if(!canSuggestAddress())return;
+        final String input=address.getText().toString();
+        List<BrowserStore.Entry> matches=store.suggestHistory(input);
+        if(matches.isEmpty()||!canSuggestAddress()||!input.equals(address.getText().toString()))return;
+        for(BrowserStore.Entry match:matches){
+            LinearLayout row=line(true);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(3),dp(12),dp(3));
+            String caption=AddressSuggestions.caption(match);
+            TextView title=label(caption,15,TEXT);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);
+            TextView detail=label(AddressSuggestions.visibleAddress(match.url),12,MUTED);detail.setSingleLine(true);detail.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title,new LinearLayout.LayoutParams(-1,-2));row.addView(detail,new LinearLayout.LayoutParams(-1,-2));
+            row.setBackground(box(PANEL,0xff26425b));row.setClickable(true);
+            row.setContentDescription(caption+", "+AddressSuggestions.visibleAddress(match.url));
+            row.setOnClickListener(v->{
+                if(!canSuggestAddress()||!input.equals(address.getText().toString())||BrowserPolicy.webUri(match.url)==null){dismissAddressSuggestions();return;}
+                dismissAddressSuggestions();
+                ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+                address.clearFocus();navigate(match.url);
+            });
+            addressSuggestionRows.addView(row,new LinearLayout.LayoutParams(-1,dp(56)));
+        }
+        // Keep the address row and keyboard usable, even with many matches.
+        int available=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom()-compactRow.getHeight()-dp(48);
+        int height=Math.max(dp(56),Math.min(dp(168),available));
+        addressSuggestions.getLayoutParams().height=Math.min(height,dp(56*matches.size()));
+        addressSuggestions.setVisibility(View.VISIBLE);addressSuggestions.scrollTo(0,0);
     }
     private void submitAddress(){
+        dismissAddressSuggestions();
         String resolved=BrowserPolicy.address(address.getText().toString(),sessionStore.searchEngine());
         if(resolved==null){toast("Ungültige Adresse oder nicht unterstütztes Protokoll.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();navigate(resolved);
     }
     private void navigate(String url){
+        dismissAddressSuggestions();
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         if(pullHost!=null)pullHost.cancelGesture();
         hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
-        address.clearFocus();address.setText(url);t.web.loadUrl(url);refresh();
+        address.clearFocus();setAddressText(url);t.web.loadUrl(url);refresh();
     }
     @SuppressWarnings("deprecation") private WebView createWeb(Tab t){
         WebView w=new WebView(this);w.setBackgroundColor(Color.BLACK);w.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -753,7 +819,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
                 if(!live(t,v))return;prepareAutofillForNavigation(t,false);t.autofillBlocked=false;cancelReconnect(t);checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.title=t.url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;saveSession();
-                if(t==active()){if(pullHost!=null)pullHost.cancelGesture();cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
+                if(t==active()){if(pullHost!=null)pullHost.cancelGesture();cancelSource();cancelFile();closeFind();if(!address.hasFocus())setAddressText(t.url);refresh();}
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
@@ -762,13 +828,13 @@ public final class MainActivity extends Activity {
                     if(t.desktop&&t.desktopScript==null&&!desktopViewportScript.isEmpty())v.evaluateJavascript(desktopViewportScript,null);
                 }
                 saveSession();
-                if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
+                if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
                 if(live(t,v)){
                     checkMediaOrigin(t,url);
                     if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){if(!url.equals(t.url)){if(t==active()&&pullHost!=null)pullHost.cancelGesture();cancelReconnect(t);}t.url=url;saveSession();}
-                    if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
+                    if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
                 }
             }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
@@ -811,6 +877,7 @@ public final class MainActivity extends Activity {
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
             @Override public void onShowCustomView(View view,CustomViewCallback cb){
                 if(t!=active()||customView!=null||destroyed){cb.onCustomViewHidden();return;}
+                dismissAddressSuggestions();
                 if(pullHost!=null)pullHost.cancelGesture();
                 suspendAutofill(t,true);customView=view;customCallback=cb;detach(view);
                 oldSystemUi=getWindow().getDecorView().getSystemUiVisibility();
@@ -921,6 +988,7 @@ public final class MainActivity extends Activity {
         tabCount.setText(Integer.toString(n));tabCount.setContentDescription(description);tabCount.setTooltipText(description);
     }
     private void tabMenu(){
+        dismissAddressSuggestions();
         if(destroyed||clearingData)return;
         LinearLayout rows=line(true);rows.setPadding(dp(12),dp(6),dp(12),dp(6));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -1328,14 +1396,17 @@ public final class MainActivity extends Activity {
     private void copy(String text){((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Rocky Speed Browser",text));toast("Kopiert.");}
     private void toast(String text){if(!destroyed)Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
     @Override public void onBackPressed(){
+        if(addressSuggestions!=null&&addressSuggestions.getVisibility()==View.VISIBLE){dismissAddressSuggestions();return;}
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
+    @Override protected void onPause(){dismissAddressSuggestions();saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
     @Override protected void onStop(){persistNormalCookies();super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
     @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
+    @Override public void onConfigurationChanged(Configuration c){dismissAddressSuggestions();super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)dismissAddressSuggestions();}
     @Override protected void onDestroy(){
+        dismissAddressSuggestions();
         saveSession();persistNormalCookies();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }

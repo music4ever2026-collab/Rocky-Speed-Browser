@@ -70,3 +70,6 @@ Cookie-Persistenz im normalen Browser: Bei erlaubten Cookies wird der bestehende
 
 ### Externe Links
 Wird ein HTTP(S)-Link von Android an Rocky übergeben, startet oder reaktiviert Android die vollständige Rocky-App im eigenen Task statt im Fenster der aufrufenden App. Bestehende Tabs werden wie bisher verwendet bzw. wiederhergestellt, und über die App-Übersicht kann zur ursprünglichen App gewechselt werden. Eigene In-App-WebViews anderer Apps kann Rocky nicht steuern. Gerätetest offen.
+
+### Adressvorschläge
+Beim Tippen in die Adressleiste zeigt Rocky bis zu sechs passende, bereits besuchte HTTP(S)-Seiten aus dem lokalen Verlauf an. Domainpräfixe stehen zuerst, auch ohne „www.“; Seitentitel und Pfade sind ebenfalls durchsuchbar. Erst Tippen auf einen Treffer öffnet die gespeicherte Adresse, normale Suche erfolgt weiterhin erst beim Absenden. Kein Netzabruf von Vorschlägen. Bei „Verlauf speichern: AUS“ werden keine Verlaufsvorschläge gezeigt; Privatmodus unverändert. Gerätetest offen.

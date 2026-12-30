@@ -94,5 +94,9 @@ final class BrowserStore {
             prefs.edit().putString("chrome-import",raw).apply();return true;
         }catch(Exception e){return false;}
     }
+    List<Entry> suggestHistory(String input){
+        if(!privacy.recordHistory()||AddressSuggestions.query(input).isEmpty())return new ArrayList<>();
+        return AddressSuggestions.find(input,read(false));
+    }
     void clearHistory(){prefs.edit().remove("history").apply();}
 }
