@@ -59,6 +59,8 @@ public final class MainActivity extends Activity {
     private DownloadDestinations destinations;
     private final Runnable downloadPoll=new Runnable(){public void run(){if(foreground&&!destroyed&&destinations!=null&&destinations.hasWork()){destinations.pump();root.postDelayed(this,3000);}}};
     private BrowserPrivacySettings privacy;
+    private CookieManager normalCookies;
+    private static final CookiePersistence COOKIE_PERSISTENCE=new CookiePersistence(new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,new LinkedBlockingQueue<>(),r->{Thread t=new Thread(r,"rocky-cookie-persistence");t.setDaemon(true);return t;}));
     private boolean clearingData;
     private long dataGeneration;
     private AlertDialog dataDialog;
@@ -404,13 +406,19 @@ public final class MainActivity extends Activity {
                 privacy.setRecordHistory(!enabled);toast(enabled?"Verlauf speichern AUS":"Verlauf speichern EIN");
             }).show();
     }
+    private void persistNormalCookies(){
+        if(normalCookies==null||privacy==null||!privacy.acceptCookies()||clearingData)return;
+        // The normal WebView process only; no access to the private window's isolated store.
+        COOKIE_PERSISTENCE.request(normalCookies::flush);
+    }
     private void cookieSettings(){
         boolean enabled=privacy.acceptCookies();
         new AlertDialog.Builder(this).setTitle("Cookies zulassen")
             .setMessage(enabled?"Nach dem Ausschalten sendet und akzeptiert Rocky Speed Browser keine Cookies mehr. Bereits gespeicherte Cookies werden nicht automatisch gelöscht. Anmeldungen und manche Webseiten können nicht mehr richtig funktionieren.":"Erlaubt reguläre Cookies für Webseiten in dieser App wieder. Drittanbieter-Cookies bleiben blockiert. Andere Apps sind nicht betroffen.")
             .setNegativeButton("Abbrechen",null).setPositiveButton(enabled?"Ausschalten":"Einschalten",(d,i)->{
                 try{
-                    CookieManager.getInstance().setAcceptCookie(!enabled);privacy.setAcceptCookies(!enabled);
+                    normalCookies=CookieManager.getInstance();normalCookies.setAcceptCookie(!enabled);privacy.setAcceptCookies(!enabled);
+                    if(enabled)COOKIE_PERSISTENCE.cancelPending();else persistNormalCookies();
                     toast(enabled?"Cookies AUS":"Cookies EIN");
                 }catch(RuntimeException e){toast("Cookie-Einstellung konnte nicht geändert werden.");}
             }).show();
@@ -454,7 +462,7 @@ public final class MainActivity extends Activity {
     }
     private void clearCookies(){
         if(clearingData)return;
-        long token=++dataGeneration;clearingData=true;
+        long token=++dataGeneration;clearingData=true;COOKIE_PERSISTENCE.cancelPending();
         dataDialog=new AlertDialog.Builder(this).setTitle("Cookies löschen").setMessage("Cookie-Speicher wird bereinigt …").setCancelable(false).create();
         dataDialog.show();
         root.postDelayed(()->finishCookieClear(token,"Cookie-Löschung nicht bestätigt. Bitte später prüfen."),15000);
@@ -681,6 +689,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void dispose(Tab t){
+        if(t.web!=null)persistNormalCookies();
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
@@ -725,8 +734,8 @@ public final class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(true);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        CookieManager.getInstance().setAcceptCookie(privacy.acceptCookies());
-        CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
+        normalCookies=CookieManager.getInstance();normalCookies.setAcceptCookie(privacy.acceptCookies());
+        normalCookies.setAcceptThirdPartyCookies(w,false);
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
                 if(live(t,v)&&req.isForMainFrame()){cancelReconnect(t);checkMediaOrigin(t,req.getUrl().toString());}
@@ -741,7 +750,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
-                if(t.finished&&BrowserPolicy.webUri(url)!=null)store.history(url,t.title);
+                if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();}
                 saveSession();
                 if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
             }
@@ -1221,12 +1230,12 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
-    @Override protected void onStop(){super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
+    @Override protected void onPause(){saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
+    @Override protected void onStop(){persistNormalCookies();super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
     @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
     @Override protected void onDestroy(){
-        saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
+        saveSession();persistNormalCookies();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }
 }

@@ -90,3 +90,5 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Native einfingerige Abwärtsgeste am Seitenanfang, sichtbare Freigabegrenze und nur nach Loslassen; gleiche bestehende Neuladefunktion.
 - [x] Lokale Einstellung (standardmäßig EIN), Gestenabbruch bei Quer-/Aufwärtsbewegung, Mehrfingerzoom, Tab-/Seitenwechsel, Vollbild/PiP oder Navigation im Gang.
 - [ ] Echter Android-Test auf normaler Seite und seiteninternem Scroller, Fingerzoom, Video-Vollbild, Aus-/Einschalter.
+
+- [x] Normale WebView-Cookies ausdrücklich nach Seitenladen und beim Verlassen speichern; parallele Anfragen zusammenfassen, kein automatisches Akzeptieren oder Umgehen der Webseite. Andre bestätigte Cookies EIN. [ ] Google-Auswahl (annehmen oder ablehnen) nach normalem Neustart sowie GitHub-Login am Gerät erneut prüfen.
