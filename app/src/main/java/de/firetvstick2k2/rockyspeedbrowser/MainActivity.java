@@ -49,6 +49,7 @@ public final class MainActivity extends Activity {
     private Future<?> sourceJob;
     private long sourceGeneration;
     private int selected=-1, nextId=1;
+    private long tabAccessClock;
     private FrameLayout root, webHost;
     private PullRefreshHost pullHost;
     private LinearLayout chrome,compactRow,findBar;
@@ -72,7 +73,7 @@ public final class MainActivity extends Activity {
     private long dataGeneration;
     private AlertDialog dataDialog;
     private BrowserSessionStore sessionStore;
-    private String domScript="",desktopViewportScript="";
+    private String domScript="";
     private View customView;
     private Button pipButton;
     private boolean pipRequested,pipSession;
@@ -89,10 +90,9 @@ public final class MainActivity extends Activity {
         final int id=nextId++;
         WebView web;
         String url="",title="Neuer Tab";
-        long epoch,desktopReloadGeneration;
+        long epoch,desktopReloadGeneration,lastUsed;
         boolean desktopReload;
         boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
-        androidx.webkit.ScriptHandler desktopScript;
         androidx.webkit.UserAgentMetadata originalUaMetadata;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
@@ -111,10 +111,6 @@ public final class MainActivity extends Activity {
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
-        }catch(Exception ignored){}
-        try(InputStream in=getAssets().open("desktop-viewport.js"); ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>8192)throw new IllegalStateException("Viewport script limit");}
-            desktopViewportScript=new String(out.toByteArray(),StandardCharsets.UTF_8);
         }catch(Exception ignored){}
         createUi();
         Intent launch=getIntent();boolean external=state==null&&launch!=null&&Intent.ACTION_VIEW.equals(launch.getAction())&&BrowserPolicy.webUri(launch.getDataString())!=null;
@@ -136,7 +132,7 @@ public final class MainActivity extends Activity {
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         String url=intent.getDataString();if(BrowserPolicy.webUri(url)==null)return;
         if(active()!=null&&active().pendingRestore&&url.equals(active().url)){switchTab(selected);return;}
-        if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht.");if(active().pendingRestore)switchTab(selected);return;}addTab(true);}
+        if(active()!=null&&!active().url.isEmpty()){if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");if(active().pendingRestore)switchTab(selected);return;}addTab(true);}
         navigate(url);
     }
     private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
@@ -220,6 +216,9 @@ public final class MainActivity extends Activity {
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
         status=label("",12,MUTED);status.setMaxLines(3);chrome.addView(status);status.setVisibility(View.GONE);
         webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);
+        webHost.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l!=or-ol||b-t!=ob-ot)updateWebFrame(active());
+        });
         pullHost=new PullRefreshHost(this,webHost,this::canPullRefresh,this::pullRefreshPage,this::pullRefresh);
         layout.addView(pullHost,new LinearLayout.LayoutParams(-1,0,1));
         restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
@@ -575,7 +574,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         new AlertDialog.Builder(this).setTitle("Über").setView(scroll)
             .setNegativeButton("GitHub",(d,w)->{
-                if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Tablimit erreicht. Schließe zuerst einen Tab.");return;}
+                if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet. Schließe zuerst einen Tab.");return;}
                 addTab(true);navigate(PROJECT_URL);
             }).setPositiveButton("Schließen",null).show();
     }
@@ -679,7 +678,7 @@ public final class MainActivity extends Activity {
         sourceExecutor.purge();
     }
     private void addTab(boolean select){
-        if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal sechs Tabs in der Testversion.");return;}
+        if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");return;}
         Tab t=new Tab();tabs.add(t);
         if(select||selected<0)switchTab(tabs.size()-1);else {refresh();saveSession();}
     }
@@ -691,8 +690,8 @@ public final class MainActivity extends Activity {
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
         Tab old=active();cancelReconnect(old);suspendAutofill(old,true);if(old!=null&&old.web!=null)old.web.onPause();
         webHost.removeAllViews();selected=index;
-        Tab t=active();
-        if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));t.web.onResume();}
+        Tab t=active();t.lastUsed=++tabAccessClock;
+        if(t.web!=null){detach(t.web);webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));updateWebFrame(t);t.web.onResume();}
         else if(loadPending&&t.pendingRestore){t.pendingRestore=false;navigate(t.url);return;}
         else showHome();
         address.clearFocus();setAddressText(t.url);refresh();saveSession();
@@ -720,10 +719,11 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void dispose(Tab t){
+        t.desktopReload=false;t.desktopReloadGeneration++;
         if(t.web!=null)persistNormalCookies();
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
-        removeDesktopScript(t);t.originalUaMetadata=null;
+        t.originalUaMetadata=null;
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
     private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
@@ -790,14 +790,34 @@ public final class MainActivity extends Activity {
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();navigate(resolved);
     }
+    private boolean makeRoomForRenderer(Tab requested){
+        // Tab metadata stays in the list; only old inactive WebViews may be retired.
+        for(int pass=0;pass<tabs.size();pass++){
+            long[] lastUsed=new long[tabs.size()];boolean[] loaded=new boolean[tabs.size()];
+            for(int i=0;i<tabs.size();i++){Tab entry=tabs.get(i);lastUsed[i]=entry.lastUsed;loaded[i]=entry.web!=null;}
+            if(TabResidency.count(loaded)<TabResidency.MAX_RESIDENT)return true;
+            int index=TabResidency.victim(lastUsed,loaded,tabs.indexOf(requested),tabs.indexOf(fileOwner));
+            if(index<0)return false;
+            Tab victim=tabs.get(index);
+            if(victim==active()||victim==fileOwner||victim.web==null)return false;
+            dispose(victim);
+            victim.loading=false;victim.finished=false;victim.failed=false;victim.progress=0;
+            victim.autofillBlocked=false;victim.autofillNavPending=false;
+            victim.pendingRestore=BrowserPolicy.webUri(victim.url)!=null;
+        }
+        return false;
+    }
     private void navigate(String url){
         dismissAddressSuggestions();
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         if(pullHost!=null)pullHost.cancelGesture();
+        t.lastUsed=++tabAccessClock;
         finishDesktopReload(t,t.web);
         hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
-        if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
+        if(t.web==null){
+            if(!makeRoomForRenderer(t)){t.loading=false;t.failed=true;t.pendingRestore=true;refresh();toast("Nicht genug freie WebView-Plätze. Bitte einen Tab schließen.");return;}
+            try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));updateWebFrame(t);}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
         address.clearFocus();setAddressText(url);t.web.loadUrl(url);refresh();
     }
@@ -826,9 +846,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
-                if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();
-                    if(t.desktop&&!desktopViewportScript.isEmpty())v.evaluateJavascript(desktopViewportScript,null);
-                }
+                if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();}
                 finishDesktopReload(t,v);saveSession();
                 if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
             }
@@ -859,6 +877,7 @@ public final class MainActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
                 if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
                     if(t==active()){hideCustom();cancelSource();cancelFile();}
+                    else t.pendingRestore=BrowserPolicy.webUri(t.url)!=null;
                     detach(v);v.destroy();
                     if(t==active()){webHost.removeAllViews();showHome();refresh();updateStatus("WebView beendet. Seite bei Bedarf neu öffnen.",true);}}
                 return true;
@@ -913,7 +932,7 @@ public final class MainActivity extends Activity {
             if(hit==null||(hit.getType()!=WebView.HitTestResult.SRC_ANCHOR_TYPE&&hit.getType()!=WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE))return false;
             String url=hit.getExtra();if(BrowserPolicy.webUri(url)==null)return false;
             new AlertDialog.Builder(this).setTitle("Link").setItems(new String[]{"In neuem Tab öffnen","Link kopieren"},(d,which)->{
-                if(which==0){if(tabs.size()<BrowserPolicy.MAX_TABS){addTab(true);navigate(url);}else toast("Tablimit erreicht.");}else copy(url);
+                if(which==0){if(tabs.size()<BrowserPolicy.MAX_TABS){addTab(true);navigate(url);}else toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");}else copy(url);
             }).show();return true;
         });
         return w;
@@ -950,7 +969,7 @@ public final class MainActivity extends Activity {
         if(!oldFullscreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if(!oldKeepScreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(oldSystemUi);root.requestApplyInsets();
-        if(cb!=null)cb.onCustomViewHidden();syncAutofill();if(isInPictureInPictureMode()&&!destroyed)finish();
+        if(cb!=null)cb.onCustomViewHidden();updateWebFrame(active());syncAutofill();if(isInPictureInPictureMode()&&!destroyed)finish();
     }
     private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -1009,12 +1028,12 @@ public final class MainActivity extends Activity {
             row.setBackground(box(current?PANEL:BG,current?BLUE:0xff24354b));
             LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,-2);
             rowLp.setMargins(0,0,0,dp(6));rows.addView(row,rowLp);
-            TextView name=label(number+". "+(current?"● ":"")+title,16,current?BLUE:TEXT);
+            TextView name=label(number+". "+(current?"● ":tab.pendingRestore?"◷ ":"")+title,16,current?BLUE:TEXT);
             name.setGravity(Gravity.CENTER_VERTICAL);name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setMinHeight(dp(52));name.setPadding(dp(12),0,dp(8),0);
             name.setFocusable(true);name.setSelected(current);
-            name.setContentDescription((current?"Aktiver Tab ":"Tab öffnen ")+number+": "+title);
+            name.setContentDescription((current?"Aktiver Tab ":"Tab öffnen ")+number+": "+title+(tab.pendingRestore?" – wird bei Auswahl neu geladen":""));
             name.setOnClickListener(v->{
                 int index=tabs.indexOf(tab);if(index<0||clearingData||destroyed)return;
                 dialog.dismiss();switchTab(index);
@@ -1057,23 +1076,35 @@ public final class MainActivity extends Activity {
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,t.url);
         startActivity(Intent.createChooser(send,"Adresse teilen"));
     }
-    private void removeDesktopScript(Tab t){
-        if(t.desktopScript!=null){try{t.desktopScript.remove();}catch(RuntimeException ignored){}t.desktopScript=null;}
+    /** A real, wider WebView layout fitted into the ordinary phone content area.
+     * Android transforms touch input together with the view; the browser chrome is never scaled.
+     */
+    private void updateWebFrame(Tab t){
+        if(t==null||t.web==null||t!=active()||webHost==null||customView!=null||t.web.getParent()!=webHost)return;
+        WebView w=t.web;
+        int targetWidth=-1,targetHeight=-1;float scale=1f;
+        if(t.desktop){
+            DesktopFrame frame=DesktopFrame.fit(webHost.getWidth(),webHost.getHeight(),getResources().getDisplayMetrics().density);
+            if(frame!=null&&frame.scale<1f){targetWidth=frame.width;targetHeight=frame.height;scale=frame.scale;}
+        }
+        ViewGroup.LayoutParams current=w.getLayoutParams();
+        if(current==null||current.width!=targetWidth||current.height!=targetHeight)
+            w.setLayoutParams(new FrameLayout.LayoutParams(targetWidth,targetHeight,Gravity.TOP|Gravity.LEFT));
+        w.setPivotX(0f);w.setPivotY(0f);
+        if(w.getScaleX()!=scale)w.setScaleX(scale);
+        if(w.getScaleY()!=scale)w.setScaleY(scale);
     }
     private void applyDesktopPresentation(Tab t,WebView web){
         WebSettings settings=web.getSettings();
-        removeDesktopScript(t);
-        if(t.desktop&&!desktopViewportScript.isEmpty()&&androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
-            try{t.desktopScript=androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,desktopViewportScript,java.util.Collections.singleton("*"));}
-            catch(RuntimeException ignored){} // Page-finish fallback on older or unsupported providers.
-        }
         // Capture the real metadata before changing the UA, then set the mobile hint
         // after the UA override because WebView can also update client hints.
         boolean hints=androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA);
         if(hints&&t.desktop&&t.originalUaMetadata==null){
             try{t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);}catch(RuntimeException ignored){}
         }
-        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);web.setInitialScale(0);
+        // Android documents that false forces the CSS layout width to the actual WebView control.
+        // In desktop mode the control is laid out at a virtual PC width, independently of page meta tags.
+        settings.setUseWideViewPort(!t.desktop);settings.setLoadWithOverviewMode(!t.desktop);web.setInitialScale(0);
         String original=WebSettings.getDefaultUserAgent(this);
         settings.setUserAgentString(t.desktop?DesktopPresentation.desktopUserAgent(original):original);
         if(hints&&t.originalUaMetadata!=null){
@@ -1099,7 +1130,7 @@ public final class MainActivity extends Activity {
         // a global cache wipe or cookie reset. End cache bypass on finish or timeout.
         long generation=++t.desktopReloadGeneration;t.desktopReload=true;
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
-        applyDesktopPresentation(t,web);web.reload();
+        applyDesktopPresentation(t,web);updateWebFrame(t);web.reload();
         root.postDelayed(()->{if(live(t,web)&&generation==t.desktopReloadGeneration)finishDesktopReload(t,web);},15000);
         toast("Desktop-Modus: "+(t.desktop?"EIN":"AUS"));
     }
@@ -1203,7 +1234,7 @@ public final class MainActivity extends Activity {
     private void showPageInfo(Tab t){
         if(t!=active()||t.web==null)return;
         final WebView w=t.web;final long epoch=t.epoch;
-        final String base=t.url+"\n\nTitel: "+t.title+"\n\nModus: "+(t.desktop?"Desktop":"Mobil")+"\n\nUser-Agent: "+w.getSettings().getUserAgentString();
+        final String base=t.url+"\n\nTitel: "+t.title+"\n\nModus: "+(t.desktop?"Desktop":"Mobil")+"\n\nUser-Agent: "+w.getSettings().getUserAgentString()+"\n\nNative WebView-Breite: "+Math.round(w.getWidth()/getResources().getDisplayMetrics().density)+" dp\nAnsichtsmaßstab: "+String.format(java.util.Locale.ROOT,"%.2f",w.getScaleX());
         final String hint="WebView · "+(BrowserPolicy.isHttp(t.url)?"HTTP unverschlüsselt":"HTTPS");
         if(!t.finished){showText("Seiteninfo",base,hint,false);return;}
         w.evaluateJavascript("(function(){return {layout:document.documentElement.clientWidth,inner:window.innerWidth,screen:screen.width,scale:window.visualViewport?window.visualViewport.scale:null,wide:matchMedia('(min-width: 1024px)').matches};})()",raw->{

@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 
 /** Only explicit HTTP(S) browsing. No JavaScript, file, content or intent URL dispatch. */
 final class BrowserPolicy {
-    static final int MAX_TABS = 6;
+    static final int MAX_TABS = 100;
     static final int MAX_URL = 8192;
     static final int MAX_SOURCE_BYTES = 512 * 1024;
     static final int PAGE_CHARS = 24 * 1024;

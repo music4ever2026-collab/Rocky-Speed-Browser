@@ -65,6 +65,19 @@ public class BrowserSessionStoreTest {
         assertFalse(restarted.restoreEnabled());assertEquals("https://example.org/home",restarted.homeUrl());
         restarted.setRestoreEnabled(true);restarted.save(sample());assertEquals(sample(),new BrowserSessionStore(p.prefs).read());
     }
+    @Test public void roundTripsOneHundredTabsAndRemovesStaleAddresses(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        java.util.List<BrowserSession.Page> pages=new java.util.ArrayList<>();
+        for(int i=0;i<100;i++)pages.add(new BrowserSession.Page("https://example.org/"+i,"Tab "+i));
+        BrowserSession many=new BrowserSession(pages,99);
+        store.save(many);
+        assertEquals(100,many.pages.size());assertEquals(99,many.selected);
+        assertEquals(many,new BrowserSessionStore(p.prefs).read());
+        store.save(sample());assertFalse(p.data.containsKey("url99"));assertFalse(p.data.containsKey("title99"));
+        store.save(many);store.setRestoreEnabled(false);
+        assertFalse(p.data.containsKey("url99"));assertFalse(p.data.containsKey("title99"));
+        assertTrue(new BrowserSessionStore(p.prefs).read().pages.isEmpty());
+    }
     @Test public void freshBlankSessionReplacesAllOldAddresses(){
         Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
         store.setHomeUrl("https://example.org/home");store.setSearchEngine(SearchEngine.BING);store.save(sample());

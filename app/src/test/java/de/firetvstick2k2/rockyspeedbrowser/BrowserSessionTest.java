@@ -21,8 +21,8 @@ public class BrowserSessionTest {
     }
     @Test public void limitsTabsAndClampsActiveIndex(){
         List<BrowserSession.Page> input=new ArrayList<>();
-        for(int i=0;i<30;i++)input.add(new BrowserSession.Page("https://example.org/"+i,"Tab "+i));
-        BrowserSession s=new BrowserSession(input,29);
+        for(int i=0;i<BrowserPolicy.MAX_TABS+30;i++)input.add(new BrowserSession.Page("https://example.org/"+i,"Tab "+i));
+        BrowserSession s=new BrowserSession(input,BrowserPolicy.MAX_TABS+29);
         assertEquals(BrowserPolicy.MAX_TABS,s.pages.size());
         assertEquals(BrowserPolicy.MAX_TABS-1,s.selected);
         assertEquals(0,new BrowserSession(input,-10).selected);

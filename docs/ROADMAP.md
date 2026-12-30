@@ -5,7 +5,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 ## 1. Browser-Fundament · Dezember 2026
 - [x] Eigenes Repository, eigener Entwicklungsbranch und eigene Android-Paket-ID. RMC und Rocky Browser TV unverändert.
 - [x] Native Hauptansicht, HTTPS-first Adresse/Suche, HTTP sichtbar unverschlüsselt, Navigation, Neu laden/Stopp.
-- [x] Maximal sechs echte WebView-Tabs (leere Tabs erst bei Navigation), kein Hintergrund-Prefetch; Tabwechsel, Tab schließen, expliziter langer Linkdruck: neuer Tab/Kopieren, Renderer-Ausfall auffangen ohne automatisches Reload.
+- [x] Bis zu 100 Tabs, maximal zwölf gleichzeitig geladene WebViews (leere Tabs erst bei Navigation; älteste inaktive Renderer bei Bedarf freigeben), kein Hintergrund-Prefetch; Tabwechsel, Tab schließen, expliziter langer Linkdruck: neuer Tab/Kopieren, Renderer-Ausfall auffangen ohne automatisches Reload.
 - [x] Lokale Lesezeichen (128), Verlauf (200), Verlauf löschen separat von Cookies; einfache Seitensuche mit Trefferzahl und vor/zurück, Teilen via Android-Chooser. Desktopmodus pro Tab. Keine Suchanfragen bei bloßem Tippen; keine Cloud-Synchronisierung.
 - [x] HTML5-Video-Vollbild, keine erzwungene Orientierung, Rückweg, Display bleibt im Vollbild aktiv. Datei-Auswahl über Android-Chooser nur auf ausdrückliche Auswahl; explizite Downloadbestätigung (normale HTTP(S)-URLs, keine kopierten WebView-Anmeldedaten; keine Blob-Downloads in diesem Paket).
 - [x] Dev-Menü ohne zusätzliche Android-Entwickleroptionen: momentanes DOM, separater GET-Quelltext, Tab-Konsole, Seiteninfo. Paginierter Text, Suche, Kopieren; keine JavaScript-Bridge zu fremden Seiten, kein Remote-Debugging.
@@ -46,7 +46,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] About-Menü mit tatsächlicher App-Version, Projektlink, Credits und vom Nutzer ausdrücklich zur öffentlichen Veröffentlichung freigegebenem gemeinsamen Entwicklerporträt. Lokales WebP-Asset, scrollbare native Darstellung.
 - [x] #5: About-Porträt, Version 0.1.5 / Build 5, Credits und GitHub-Link sichtbar auf Smartphone per Nutzer-Screenshot bestätigt.
 - [ ] About auf Tablet/Querformat prüfen (Scrollen, Schließen und GitHub-Link-Aktion).
-- [x] Frei wählbare Startseite und lokale Tab-Wiederherstellung, abschaltbar (Standard EIN nach Nutzerwunsch); bis sechs URLs/Titel/Reihenfolge/aktive Position, inaktive Tabs erst bei Auswahl laden.
+- [x] Frei wählbare Startseite und lokale Tab-Wiederherstellung, abschaltbar (Standard EIN nach Nutzerwunsch); bis 100 URLs/Titel/Reihenfolge/aktive Position, inaktive Tabs erst bei Auswahl laden.
 - [ ] Gerätetest: konfigurierte Startseite, Neustart mit mehreren Tabs und aktiver Position, kein Hintergrund-Prefetch, AUS löscht Session, externe Links, letzte Tabs explizit schließen. Zuletzt geschlossene Tabs und konfigurierbare Speicherprofile später.
 - [ ] Lesezeichenordner und Import/Export, Verlaufssuche, Suchmaschinenwahl, weitere per-site Einstellungen, sichere Benachrichtigungs-/Webberechtigungsabfragen, optional isoliertes normales Arbeitsprofil.
 - [ ] Echter privater Modus mit nachgewiesener Profil-/Cookie-/Storage-Trennung (gegebenenfalls separate WebView-Data-Directory-Prozesse oder unterstützte Profile API). Kein bloßer kosmetischer „Inkognito“-Schalter, der normale Cookies teilt oder private Daten im Verlauf hinterlässt.
@@ -118,3 +118,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 
 - [x] Desktopmodus nach realem GitHub-Vergleich: alle Meta-Viewport-Tags während Parse und nach Laden, temporär frischer Reload, aktueller Menüstatus EIN/AUS, numerische lokale Seiteninfo.
 - [ ] Echte Desktop-/Mobil-Layoutprüfung auf Gerät und Erhalt normaler Logins.
+
+### Viele Tabs und native Desktop-Fläche
+- [x] Sechs-Tab-Grenze auf 100 angehoben; persistente Tab-Reihenfolge und aktive Position vergrößert, inaktive älteste WebView wird erst bei Bedarf freigegeben (bis 12 geladene), Adressen bleiben erhalten.
+- [x] #23 Adressvorschläge auf Andres Handy optisch bestätigt. Desktop-Diagnose zeigt trotz aktivem Desktop-UA tatsächlich 384 CSS-px, Desktop-CSS NEIN, Zoom 1.00. Native virtuelle Canvas mit 1280 dp Zielbreite und einheitlicher Verkleinerung statt Webseiten-Meta-Änderung; Android WebView useWideViewPort=false im Desktopmodus.
+- [ ] Echter Gerätetest mit >6 und >12 Tabs, Neuladen alter Hintergrundtabs, Desktop-EIN/AUS mit GitHub und Bedienbarkeit/Zoom/Rotation/PiP. Native Maße in Seiteninfo prüfen.
