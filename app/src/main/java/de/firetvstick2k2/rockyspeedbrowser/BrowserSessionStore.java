@@ -15,6 +15,8 @@ final class BrowserSessionStore {
     BrowserSessionStore(SharedPreferences preferences){prefs=preferences;}
     SearchEngine searchEngine(){try{return SearchEngine.fromId(prefs.getString("search_engine","GOOGLE"));}catch(ClassCastException e){return SearchEngine.GOOGLE;}}
     void setSearchEngine(SearchEngine engine){prefs.edit().putString("search_engine",(engine==null?SearchEngine.GOOGLE:engine).name()).apply();}
+    boolean pullRefreshEnabled(){try{return prefs.getBoolean("pull_refresh",true);}catch(ClassCastException e){return false;}}
+    void setPullRefreshEnabled(boolean enabled){prefs.edit().putBoolean("pull_refresh",enabled).apply();}
     boolean restoreEnabled(){
         try{return prefs.getBoolean("restore",true);}catch(ClassCastException e){return false;}
     }

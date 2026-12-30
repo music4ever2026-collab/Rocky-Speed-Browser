@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private long sourceGeneration;
     private int selected=-1, nextId=1;
     private FrameLayout root, webHost;
+    private PullRefreshHost pullHost;
     private LinearLayout chrome,compactRow,findBar;
     private EditText findText;
     private TextView findCount;
@@ -189,7 +190,9 @@ public final class MainActivity extends Activity {
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
         status=label("",12,MUTED);status.setMaxLines(3);chrome.addView(status);status.setVisibility(View.GONE);
-        webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);layout.addView(webHost,new LinearLayout.LayoutParams(-1,0,1));
+        webHost=new FrameLayout(this);webHost.setBackgroundColor(BG);
+        pullHost=new PullRefreshHost(this,webHost,this::canPullRefresh,this::pullRefreshPage,this::pullRefresh);
+        layout.addView(pullHost,new LinearLayout.LayoutParams(-1,0,1));
         restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
         FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
         restoreParams.setMargins(dp(6),dp(6),dp(8),dp(8));root.addView(restoreToolbar,restoreParams);
@@ -304,7 +307,8 @@ public final class MainActivity extends Activity {
             "HTTP-Medienkompatibilität (Tab): "+(web&&t.mediaCompatibility.isEnabled()?"EIN":"AUS"),
             "Autom. Wiederverbinden (Tab): "+(web&&t.reconnect.enabled()?"EIN":"AUS"),
             "Suchmaschine: "+sessionStore.searchEngine().label,
-            "Download-Zielordner"
+            "Download-Zielordner",
+            "Herunterziehen zum Aktualisieren: "+(sessionStore.pullRefreshEnabled()?"EIN":"AUS")
         };
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
             .setItems(entries,(d,i)->{
@@ -322,9 +326,26 @@ public final class MainActivity extends Activity {
                     case 10:toggleReconnect();break;
                     case 11:showSearchEngineSettings();break;
                     case 12:showDownloadFolderSettings();break;
+                    case 13:togglePullRefresh();break;
                 }
             }).setNegativeButton("Schließen",null).show();
     }
+    private void togglePullRefresh(){
+        boolean enabled=!sessionStore.pullRefreshEnabled();
+        sessionStore.setPullRefreshEnabled(enabled);
+        if(pullHost!=null)pullHost.cancelGesture();
+        toast(enabled?"Herunterziehen zum Aktualisieren EIN":"Herunterziehen zum Aktualisieren AUS");
+    }
+    private long pullRefreshPage(){
+        Tab t=active();return t==null?-1:((long)t.id<<32)^(t.epoch&0xffffffffL);
+    }
+    private boolean canPullRefresh(){
+        Tab t=active();return sessionStore!=null&&sessionStore.pullRefreshEnabled()&&foreground&&!destroyed&&!clearingData&&customView==null&&!isInPictureInPictureMode()
+            &&address!=null&&!address.hasFocus()&&findBar!=null&&findBar.getVisibility()!=View.VISIBLE&&t!=null&&t.web!=null&&t.web.getParent()==webHost
+            &&!t.loading&&!t.reconnect.pending()&&(t.finished||t.failed)&&BrowserPolicy.webUri(t.url)!=null
+            &&t.web.getScrollY()<=0&&!t.web.canScrollVertically(-1);
+    }
+    private void pullRefresh(){if(canPullRefresh())reloadPage();}
     private void showSearchEngineSettings(){
         SearchEngine[] engines=SearchEngine.values();String[] labels=new String[engines.length];
         for(int i=0;i<engines.length;i++)labels[i]=engines[i].label;
@@ -627,6 +648,7 @@ public final class MainActivity extends Activity {
     private void switchTab(int index){switchTab(index,true);}
     private void switchTab(int index,boolean loadPending){
         if(index<0||index>=tabs.size())return;
+        if(pullHost!=null)pullHost.cancelGesture();
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
         Tab old=active();cancelReconnect(old);suspendAutofill(old,true);if(old!=null&&old.web!=null)old.web.onPause();
         webHost.removeAllViews();selected=index;
@@ -689,6 +711,7 @@ public final class MainActivity extends Activity {
     private void navigate(String url){
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
+        if(pullHost!=null)pullHost.cancelGesture();
         hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
@@ -713,7 +736,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
                 if(!live(t,v))return;prepareAutofillForNavigation(t,false);t.autofillBlocked=false;cancelReconnect(t);checkMediaOrigin(t,url);t.epoch++;t.url=url==null?"":url;t.title=t.url;t.console.clear();t.finished=false;t.failed=false;t.loading=true;saveSession();
-                if(t==active()){cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
+                if(t==active()){if(pullHost!=null)pullHost.cancelGesture();cancelSource();cancelFile();closeFind();if(!address.hasFocus())address.setText(t.url);refresh();}
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
@@ -725,7 +748,7 @@ public final class MainActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
                 if(live(t,v)){
                     checkMediaOrigin(t,url);
-                    if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){if(!url.equals(t.url))cancelReconnect(t);t.url=url;saveSession();}
+                    if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){if(!url.equals(t.url)){if(t==active()&&pullHost!=null)pullHost.cancelGesture();cancelReconnect(t);}t.url=url;saveSession();}
                     if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
                 }
             }
@@ -769,6 +792,7 @@ public final class MainActivity extends Activity {
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){cb.invoke(origin,false,false);}
             @Override public void onShowCustomView(View view,CustomViewCallback cb){
                 if(t!=active()||customView!=null||destroyed){cb.onCustomViewHidden();return;}
+                if(pullHost!=null)pullHost.cancelGesture();
                 suspendAutofill(t,true);customView=view;customCallback=cb;detach(view);
                 oldSystemUi=getWindow().getDecorView().getSystemUiVisibility();
                 int flags=getWindow().getAttributes().flags;oldFullscreen=(flags&WindowManager.LayoutParams.FLAG_FULLSCREEN)!=0;oldKeepScreen=(flags&WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0;
@@ -1197,10 +1221,10 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){saveSession();foreground=false;if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
+    @Override protected void onPause(){saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
     @Override protected void onStop(){super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
     @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
     @Override protected void onDestroy(){
         saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();

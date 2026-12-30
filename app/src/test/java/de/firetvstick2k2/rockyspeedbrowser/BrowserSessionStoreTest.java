@@ -80,6 +80,12 @@ public class BrowserSessionStoreTest {
         assertEquals(SearchEngine.DUCKDUCKGO,store.searchEngine());p.data.put("search_engine","unknown");
         assertEquals(SearchEngine.GOOGLE,store.searchEngine());p.data.put("search_engine",1);assertEquals(SearchEngine.GOOGLE,store.searchEngine());
     }
+    @Test public void pullRefreshPreferencePersistsAndWrongTypeDisables(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);assertTrue(store.pullRefreshEnabled());
+        store.setPullRefreshEnabled(false);assertFalse(new BrowserSessionStore(p.prefs).pullRefreshEnabled());
+        store.setRestoreEnabled(false);assertFalse(store.pullRefreshEnabled());store.setPullRefreshEnabled(true);assertTrue(store.pullRefreshEnabled());
+        p.data.put("pull_refresh","wrong");assertFalse(store.pullRefreshEnabled());
+    }
     @Test public void corruptPreferencesAreBoundedAndDoNotLaunchInvalidUrls(){
         Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
         p.data.put("count",1000);assertTrue(store.read().pages.isEmpty());

@@ -85,3 +85,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] DownloadManager-Zwischenspeicher, persistenter Transferauftrag mit ursprünglichem ausgewählten Ziel; Übertragung bei Browser-Vordergrund / nächstem Öffnen, Byte-/SHA-256-Verifikation und zielseitiger Öffnen-URI.
 - [x] Kein Überschreiben vorhandener Dateien, keine Löschung beim Entfernen von Listenzeilen; reine interne Zwischendatei erst nach sicher bestätigter Datei-Übertragung entfernen.
 - [ ] Gerätetest mit Standard und eigenem Ordner, Dateien nach Neustart/Listenentfernung verfügbar; Transferfehler, fehlende Berechtigung und Speichergrenzen prüfen.
+
+### Pull-to-Refresh
+- [x] Native einfingerige Abwärtsgeste am Seitenanfang, sichtbare Freigabegrenze und nur nach Loslassen; gleiche bestehende Neuladefunktion.
+- [x] Lokale Einstellung (standardmäßig EIN), Gestenabbruch bei Quer-/Aufwärtsbewegung, Mehrfingerzoom, Tab-/Seitenwechsel, Vollbild/PiP oder Navigation im Gang.
+- [ ] Echter Android-Test auf normaler Seite und seiteninternem Scroller, Fingerzoom, Video-Vollbild, Aus-/Einschalter.
