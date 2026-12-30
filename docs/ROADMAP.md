@@ -123,3 +123,10 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Sechs-Tab-Grenze auf 100 angehoben; persistente Tab-Reihenfolge und aktive Position vergrößert, inaktive älteste WebView wird erst bei Bedarf freigegeben (bis 12 geladene), Adressen bleiben erhalten.
 - [x] #23 Adressvorschläge auf Andres Handy optisch bestätigt. Desktop-Diagnose zeigt trotz aktivem Desktop-UA tatsächlich 384 CSS-px, Desktop-CSS NEIN, Zoom 1.00. Native virtuelle Canvas mit 1280 dp Zielbreite und einheitlicher Verkleinerung statt Webseiten-Meta-Änderung; Android WebView useWideViewPort=false im Desktopmodus.
 - [ ] Echter Gerätetest mit >6 und >12 Tabs, Neuladen alter Hintergrundtabs, Desktop-EIN/AUS mit GitHub und Bedienbarkeit/Zoom/Rotation/PiP. Native Maße in Seiteninfo prüfen.
+
+
+### Open Source / weitere Vertriebswege
+- [x] GPL-3.0-only für eigenen Rocky-Speed-Browser-Code, Lizenztext im Repo und als APK-Asset, separate Rechtehinweise.
+- [ ] Uptodown: Konto und Store-Material, Datenschutzerklärung, signierte APK und Redaktionstest.
+- [ ] F-Droid: transitive Lizenz-/Buildprüfung, Portraitfreigabe oder freies Ersatzmotiv, Metadaten, reproduzierbarer Build/Signatur-Updatepfad.
+- [ ] Store-Veröffentlichung erst nach gesonderter Nutzerfreigabe.
