@@ -51,3 +51,8 @@ Entwickelt gemeinsam von Andre und Robo-Rocky. Danke an die Android- und Chromiu
 - Separater Bereich „Importierte Chrome-Favoriten“: die offiziell exportierte UTF-8-HTML-Datei über Androids Dateiauswahl auswählen (max. 2 MB, 512 HTTP(S)-Lesezeichen, 8 Ordner-Ebenen). Verknüpfungen nach Ordnerstruktur, keine Ausführung von HTML, kein automatisches Laden, kein Zugriff auf Google-Konto, keine Live-Synchronisation. Erneuter Import ersetzt nur nach Bestätigung die Chrome-Liste, nicht Rocky-Favoriten. Leere Chrome-Ordner ohne Lesezeichen werden nicht übernommen; unzulässige URLs werden ignoriert. [Chrome-Export-Anleitung](https://support.google.com/chrome/answer/96816?hl=de).
 
 Favoritenlisten (Rocky und Chrome-Import) zeigen nur den gespeicherten Namen, ersatzweise die Domain. Vollständige URLs bleiben unverändert gespeichert und werden wie bisher beim Öffnen verwendet.
+
+### Suchmaschine, Tabs und Bild-in-Bild
+- ☰ → Einstellungen → Suchmaschine: Google (Standard), Bing oder DuckDuckGo. Nur explizit abgeschickte Suchtexte gehen an den gewählten Anbieter; direkte Adressen bleiben unverändert.
+- Tab-Zähler → Alle Tabs schließen: nach Bestätigung bleiben keine alten Tabs offen, ein neuer leerer Tab wird angezeigt. Favoriten, Verlauf, Cookies und Startseiten-Einstellung bleiben bestehen.
+- Bei normalem HTTPS-HTML5-Video im Vollbild erscheint auf Android-Geräten mit PiP-Unterstützung oben rechts ein Bild-in-Bild-Knopf. Tippen öffnet das Android-Systemfenster über anderen Apps; keine automatische Wiedergabe im Hintergrund, keine Medien-URLs extrahiert, keine Sicherheitsausnahmen. Die Wiedergabe hängt vom WebView und Anbieter ab; zum gleichen Browser zurückkehren über das Systemfenster. Gerätetest offen.

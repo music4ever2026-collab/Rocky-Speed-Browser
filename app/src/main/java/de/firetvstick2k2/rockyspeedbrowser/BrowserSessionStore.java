@@ -13,6 +13,8 @@ final class BrowserSessionStore {
         this(c.getSharedPreferences("rocky-browser-session",Context.MODE_PRIVATE));
     }
     BrowserSessionStore(SharedPreferences preferences){prefs=preferences;}
+    SearchEngine searchEngine(){try{return SearchEngine.fromId(prefs.getString("search_engine","GOOGLE"));}catch(ClassCastException e){return SearchEngine.GOOGLE;}}
+    void setSearchEngine(SearchEngine engine){prefs.edit().putString("search_engine",(engine==null?SearchEngine.GOOGLE:engine).name()).apply();}
     boolean restoreEnabled(){
         try{return prefs.getBoolean("restore",true);}catch(ClassCastException e){return false;}
     }

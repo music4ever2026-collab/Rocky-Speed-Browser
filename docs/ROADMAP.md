@@ -65,3 +65,11 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [ ] Optional später: Bild-in-Bild für normale Videos nach abgestimmtem Umfang; keine direkte Google-Lesezeichensynchronisation zugesagt.
 
 - [x] Favoritenlisten in Rocky und Chrome-Import kompakt nach Name (Domain als Ersatz), keine langen URLs in Listenzeilen. #11 Import/Ordneransicht von Andre am Gerät bestätigt; neue Darstellung nach Update testen.
+
+### Browser-Komfort
+- [x] Suchmaschine frei wählbar, persistent (Google / Bing / DuckDuckGo).
+- [x] Alle Tabs nach Bestätigung schließen und leeren Tab öffnen.
+- [x] Explizite Android-PiP-Funktion für normales HTTPS-Vollbild, Sicherheits-/Lebenszyklusgrenzen.
+- [ ] Gerätetest Suchmaschine, Neustart nach Alle Tabs schließen, PiP-Eintritt/Zurück/Schließen sowie kein normales Hintergrund-Abspielen.
+- [ ] Eigenständiger Privatmodus mit isolierter WebView-Sitzung und überprüfter Löschung; nur auf unterstützten Geräten.
+- [ ] Download-Zielordner über Android-Speicherauswahl; Standard Downloads.

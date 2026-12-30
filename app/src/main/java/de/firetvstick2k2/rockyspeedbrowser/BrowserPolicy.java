@@ -29,7 +29,8 @@ final class BrowserPolicy {
     }
 
     /** User-entered text only. Search is explicit on pressing Go, not on every keystroke. */
-    static String address(String text) {
+    static String address(String text) {return address(text,SearchEngine.GOOGLE);}
+    static String address(String text,SearchEngine engine) {
         if (text == null) return null;
         String t = text.trim();
         if (t.isEmpty() || t.length() > MAX_URL || t.chars().anyMatch(c -> c < 32 || c == 127 || c == '\\')) return null;
@@ -40,7 +41,7 @@ final class BrowserPolicy {
         }
         if (SCHEME.matcher(t).matches() || t.startsWith("//")) return null;
         try {
-            String url = "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8");
+            String url = (engine==null?SearchEngine.GOOGLE:engine).prefix + URLEncoder.encode(t, "UTF-8");
             return webUri(url) == null ? null : url;
         } catch (java.io.UnsupportedEncodingException impossible) { return null; }
     }

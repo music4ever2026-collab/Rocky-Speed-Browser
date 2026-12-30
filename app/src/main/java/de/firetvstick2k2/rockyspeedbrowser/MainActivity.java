@@ -62,6 +62,8 @@ public final class MainActivity extends Activity {
     private BrowserSessionStore sessionStore;
     private String domScript="";
     private View customView;
+    private Button pipButton;
+    private boolean pipRequested,pipSession;
     private WebChromeClient.CustomViewCallback customCallback;
     private int oldSystemUi;
     private boolean oldFullscreen,oldKeepScreen;
@@ -109,7 +111,7 @@ public final class MainActivity extends Activity {
         }
         if(external)openIncoming(launch);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openIncoming(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(isInPictureInPictureMode()){toast("Bitte Bild-in-Bild zuerst verlassen.");return;}setIntent(intent);openIncoming(intent);}
     private void openIncoming(Intent intent) {
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
@@ -287,7 +289,8 @@ public final class MainActivity extends Activity {
             "Cache löschen",
             "Passwortmanager (System): "+(privacy.systemAutofill()?"EIN":"AUS"),
             "HTTP-Medienkompatibilität (Tab): "+(web&&t.mediaCompatibility.isEnabled()?"EIN":"AUS"),
-            "Autom. Wiederverbinden (Tab): "+(web&&t.reconnect.enabled()?"EIN":"AUS")
+            "Autom. Wiederverbinden (Tab): "+(web&&t.reconnect.enabled()?"EIN":"AUS"),
+            "Suchmaschine: "+sessionStore.searchEngine().label
         };
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
             .setItems(entries,(d,i)->{
@@ -303,8 +306,16 @@ public final class MainActivity extends Activity {
                     case 8:showAutofillSettings();break;
                     case 9:toggleMediaCompatibility();break;
                     case 10:toggleReconnect();break;
+                    case 11:showSearchEngineSettings();break;
                 }
             }).setNegativeButton("Schließen",null).show();
+    }
+    private void showSearchEngineSettings(){
+        SearchEngine[] engines=SearchEngine.values();String[] labels=new String[engines.length];
+        for(int i=0;i<engines.length;i++)labels[i]=engines[i].label;
+        new AlertDialog.Builder(this).setTitle("Suchmaschine").setSingleChoiceItems(labels,sessionStore.searchEngine().ordinal(),(d,i)->{
+            sessionStore.setSearchEngine(engines[i]);d.dismiss();toast("Suchmaschine: "+engines[i].label);
+        }).setNegativeButton("Abbrechen",null).show();
     }
     private void showAutofillSettings(){
         android.view.autofill.AutofillManager manager=getSystemService(android.view.autofill.AutofillManager.class);
@@ -619,6 +630,19 @@ public final class MainActivity extends Activity {
         else if(wasActive){selected=-1;switchTab(Math.min(index,tabs.size()-1));}
         else {if(index<selected)selected--;refresh();saveSession();}
     }
+    private void confirmCloseAllTabs(){
+        if(clearingData||tabs.isEmpty())return;
+        new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?")
+            .setMessage("Alle geöffneten Webseiten werden geschlossen. Lesezeichen, Verlauf, Cookies und die Startseiten-Einstellung bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Alle schließen",(d,i)->{
+                if(clearingData||destroyed)return;
+                hideCustom();cancelSource();cancelFile();closeFind();cancelSystemAutofill();
+                List<Tab> old=new ArrayList<>(tabs);tabs.clear();selected=-1;webHost.removeAllViews();
+                for(Tab t:old)dispose(t);
+                addTab(false);
+                toast("Alle Tabs geschlossen.");
+            }).show();
+    }
     private void dispose(Tab t){
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
@@ -642,7 +666,7 @@ public final class MainActivity extends Activity {
         showHome();address.clearFocus();address.setText("");refresh();saveSession();
     }
     private void submitAddress(){
-        String resolved=BrowserPolicy.address(address.getText().toString());
+        String resolved=BrowserPolicy.address(address.getText().toString(),sessionStore.searchEngine());
         if(resolved==null){toast("Ungültige Adresse oder nicht unterstütztes Protokoll.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();navigate(resolved);
@@ -734,6 +758,7 @@ public final class MainActivity extends Activity {
                 oldSystemUi=getWindow().getDecorView().getSystemUiVisibility();
                 int flags=getWindow().getAttributes().flags;oldFullscreen=(flags&WindowManager.LayoutParams.FLAG_FULLSCREEN)!=0;oldKeepScreen=(flags&WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0;
                 root.addView(view,new FrameLayout.LayoutParams(-1,-1));view.setBackgroundColor(Color.BLACK);
+                showPipControl(t);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
                 root.requestApplyInsets();
@@ -766,13 +791,39 @@ public final class MainActivity extends Activity {
         });
         return w;
     }
+    private boolean canEnterPip(Tab t){
+        return t!=null&&PictureInPicturePolicy.eligible(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE),
+            customView!=null,t==active()&&t.web!=null,t.failed,t.mediaCompatibility.isEnabled(),t.url);
+    }
+    private void showPipControl(Tab t){
+        if(!canEnterPip(t))return;
+        pipButton=compactButton("▣","Bild-in-Bild",this::enterVideoPip);
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(54),dp(48),Gravity.TOP|Gravity.RIGHT);p.setMargins(dp(8),dp(12),dp(12),0);
+        root.addView(pipButton,p);
+    }
+    private void enterVideoPip(){
+        Tab t=active();if(!canEnterPip(t)||pipRequested||isInPictureInPictureMode())return;
+        pipRequested=true;if(pipButton!=null)pipButton.setVisibility(View.GONE);
+        try{
+            android.app.PictureInPictureParams params=new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(16,9)).build();
+            if(enterPictureInPictureMode(params)){pipSession=true;return;}
+        }catch(Exception ignored){}
+        pipRequested=false;if(pipButton!=null)pipButton.setVisibility(View.VISIBLE);toast("Bild-in-Bild ist auf diesem Gerät derzeit nicht verfügbar.");
+    }
+    @Override public void onPictureInPictureModeChanged(boolean inPip,Configuration config){
+        super.onPictureInPictureModeChanged(inPip,config);pipRequested=false;
+        if(inPip){pipSession=true;if(pipButton!=null)pipButton.setVisibility(View.GONE);cancelReconnect(active());}
+        else if(pipButton!=null)pipButton.setVisibility(canEnterPip(active())?View.VISIBLE:View.GONE);
+    }
     private void hideCustom(){
         if(customView==null)return;View v=customView;WebChromeClient.CustomViewCallback cb=customCallback;
         customView=null;customCallback=null;detach(v);
+        pipRequested=false;if(pipButton!=null){detach(pipButton);pipButton=null;}
         if(!oldFullscreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if(!oldKeepScreen)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(oldSystemUi);root.requestApplyInsets();
-        if(cb!=null)cb.onCustomViewHidden();syncAutofill();
+        if(cb!=null)cb.onCustomViewHidden();syncAutofill();if(isInPictureInPictureMode()&&!destroyed)finish();
     }
     private void cancelFile(){ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;fileOwner=null;fileRequest=-1;if(callback!=null)callback.onReceiveValue(null);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -808,7 +859,7 @@ public final class MainActivity extends Activity {
     private void tabMenu(){
         String[] entries=new String[tabs.size()*2];
         for(int i=0;i<tabs.size();i++){String title=tabs.get(i).title;if(title==null||title.isEmpty())title="Neuer Tab";if(title.length()>80)title=title.substring(0,80)+"…";entries[i*2]=(i==selected?"● Aktiv: ":"Öffnen: ")+title;entries[i*2+1]="Schließen: "+title;}
-        new AlertDialog.Builder(this).setTitle("Tabs").setItems(entries,(d,i)->{if(i%2==0)switchTab(i/2);else closeTab(i/2);}).show();
+        new AlertDialog.Builder(this).setTitle("Tabs").setItems(entries,(d,i)->{if(i%2==0)switchTab(i/2);else closeTab(i/2);}).setNeutralButton("Alle Tabs schließen",(d,i)->confirmCloseAllTabs()).setNegativeButton("Schließen",null).show();
     }
     private void showFind(){
         Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
@@ -1080,8 +1131,9 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){saveSession();foreground=false;cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null)t.web.onPause();super.onPause();}
-    @Override protected void onResume(){super.onResume();foreground=true;Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
+    @Override protected void onPause(){saveSession();foreground=false;cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();super.onPause();}
+    @Override protected void onStop(){super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
+    @Override protected void onResume(){super.onResume();foreground=true;if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.requestApplyInsets();}
     @Override protected void onDestroy(){
         saveSession();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();

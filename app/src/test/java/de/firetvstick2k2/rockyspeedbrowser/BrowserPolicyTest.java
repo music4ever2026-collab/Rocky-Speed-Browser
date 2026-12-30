@@ -19,6 +19,17 @@ public class BrowserPolicyTest {
         assertEquals("https://www.google.com/search?q=Rocky+Speed+Browser",BrowserPolicy.address("Rocky Speed Browser"));
         assertTrue(BrowserPolicy.address("Münster Wetter").contains("M%C3%BCnster+Wetter"));
     }
+    @Test public void selectedSearchProviderEncodesTerms(){
+        assertEquals("https://www.bing.com/search?q=M%C3%BCnster+%26+Funk",BrowserPolicy.address("Münster & Funk",SearchEngine.BING));
+        assertEquals("https://duckduckgo.com/?q=Rocky+Speed",BrowserPolicy.address("Rocky Speed",SearchEngine.DUCKDUCKGO));
+    }
+    @Test public void providerDoesNotChangeNavigationRules(){
+        for(SearchEngine engine:SearchEngine.values()){
+            assertEquals("https://example.org/a",BrowserPolicy.address("example.org/a",engine));
+            assertNull(BrowserPolicy.address("javascript:alert(1)",engine));
+            assertNull(BrowserPolicy.address("https://user:pass@example.org",engine));
+        }
+    }
     @Test public void rejectsForeignSchemesAndUserInfo() {
         for(String bad:new String[]{"javascript:alert(1)","file:///etc/passwd","content://a/b","intent://anything","data:text/html,test","https://user:pass@example.org","https://","https://example.org:99999","https://example.org:0","//example.org"}) {
             assertNull(bad,BrowserPolicy.address(bad));assertNull(bad,BrowserPolicy.webUri(bad));

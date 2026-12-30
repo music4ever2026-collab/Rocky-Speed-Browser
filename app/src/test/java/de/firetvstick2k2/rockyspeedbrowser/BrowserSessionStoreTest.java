@@ -65,6 +65,21 @@ public class BrowserSessionStoreTest {
         assertFalse(restarted.restoreEnabled());assertEquals("https://example.org/home",restarted.homeUrl());
         restarted.setRestoreEnabled(true);restarted.save(sample());assertEquals(sample(),new BrowserSessionStore(p.prefs).read());
     }
+    @Test public void freshBlankSessionReplacesAllOldAddresses(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        store.setHomeUrl("https://example.org/home");store.setSearchEngine(SearchEngine.BING);store.save(sample());
+        BrowserSession blank=new BrowserSession(Arrays.asList(new BrowserSession.Page("","Neuer Tab")),0);store.save(blank);
+        BrowserSessionStore restarted=new BrowserSessionStore(p.prefs);assertEquals(blank,restarted.read());
+        assertFalse(p.data.containsKey("url1"));assertFalse(p.data.containsKey("url2"));
+        assertEquals("https://example.org/home",restarted.homeUrl());assertEquals(SearchEngine.BING,restarted.searchEngine());
+    }
+    @Test public void searchEngineIsPersistedAndInvalidValueDefaults(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        assertEquals(SearchEngine.GOOGLE,store.searchEngine());store.setSearchEngine(SearchEngine.DUCKDUCKGO);
+        assertEquals(SearchEngine.DUCKDUCKGO,new BrowserSessionStore(p.prefs).searchEngine());store.setRestoreEnabled(false);
+        assertEquals(SearchEngine.DUCKDUCKGO,store.searchEngine());p.data.put("search_engine","unknown");
+        assertEquals(SearchEngine.GOOGLE,store.searchEngine());p.data.put("search_engine",1);assertEquals(SearchEngine.GOOGLE,store.searchEngine());
+    }
     @Test public void corruptPreferencesAreBoundedAndDoNotLaunchInvalidUrls(){
         Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
         p.data.put("count",1000);assertTrue(store.read().pages.isEmpty());
