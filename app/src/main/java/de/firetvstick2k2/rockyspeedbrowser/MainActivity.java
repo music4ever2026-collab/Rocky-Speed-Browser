@@ -89,7 +89,8 @@ public final class MainActivity extends Activity {
         final int id=nextId++;
         WebView web;
         String url="",title="Neuer Tab";
-        long epoch;
+        long epoch,desktopReloadGeneration;
+        boolean desktopReload;
         boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
         androidx.webkit.ScriptHandler desktopScript;
         androidx.webkit.UserAgentMetadata originalUaMetadata;
@@ -263,7 +264,7 @@ public final class MainActivity extends Activity {
         menuAction(m,"Verlauf",true,()->showList(false));
         menuAction(m,"Downloads",true,this::showDownloads);
         menuAction(m,"Privates Fenster",!clearingData,this::openPrivateWindow);
-        menuAction(m,web&&t.desktop?"Mobilmodus":"Desktopmodus",web,this::toggleDesktop);
+        menuAction(m,"Desktop-Modus: "+(web&&t.desktop?"EIN":"AUS"),web,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
@@ -667,7 +668,7 @@ public final class MainActivity extends Activity {
     private void reloadPage(){
         Tab t=active();if(t==null||t.web==null)return;
         if(t.reconnect.pending()){cancelReconnect(t);refresh();return;}
-        if(t.loading){cancelSource();cancelFile();cancelReconnect(t);revokeMediaMode(t);t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
+        if(t.loading){finishDesktopReload(t,t.web);cancelSource();cancelFile();cancelReconnect(t);revokeMediaMode(t);t.epoch++;t.web.stopLoading();t.loading=false;t.finished=false;t.failed=true;refresh();}
         else {resetReconnect(t);prepareAutofillForNavigation(t,true);t.web.reload();}
     }
     private Tab active(){return selected>=0&&selected<tabs.size()?tabs.get(selected):null;}
@@ -794,6 +795,7 @@ public final class MainActivity extends Activity {
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
         if(clearingData){toast("Browserdaten werden gerade gelöscht.");return;}
         if(pullHost!=null)pullHost.cancelGesture();
+        finishDesktopReload(t,t.web);
         hideCustom();cancelSource();cancelFile();closeFind();resetReconnect(t);prepareAutofillForNavigation(t,true);revokeMediaMode(t);t.epoch++;t.url=url;t.title=url;t.pendingRestore=false;t.loading=true;t.finished=false;t.failed=false;t.console.clear();saveSession();
         if(t.web==null){try{t.web=createWeb(t);webHost.removeAllViews();webHost.addView(t.web,new FrameLayout.LayoutParams(-1,-1));}
             catch(Exception e){t.loading=false;t.failed=true;updateStatus("Android System WebView fehlt oder ist nicht verfügbar.",true);refresh();return;}}
@@ -825,9 +827,9 @@ public final class MainActivity extends Activity {
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
                 if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();
-                    if(t.desktop&&t.desktopScript==null&&!desktopViewportScript.isEmpty())v.evaluateJavascript(desktopViewportScript,null);
+                    if(t.desktop&&!desktopViewportScript.isEmpty())v.evaluateJavascript(desktopViewportScript,null);
                 }
-                saveSession();
+                finishDesktopReload(t,v);saveSession();
                 if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
@@ -838,7 +840,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){
-                h.cancel();if(live(t,v)){t.autofillBlocked=true;suspendAutofill(t,true);blockReconnect(t);revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
+                h.cancel();if(live(t,v)){finishDesktopReload(t,v);t.autofillBlocked=true;suspendAutofill(t,true);blockReconnect(t);revokeMediaMode(t);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Zertifikatfehler: Verbindung blockiert.",true);}}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest q,WebResourceError e){
                 if(!live(t,v))return;
@@ -846,7 +848,7 @@ public final class MainActivity extends Activity {
                 if(error==ERROR_FAILED_SSL_HANDSHAKE||error==ERROR_AUTHENTICATION||error==ERROR_PROXY_AUTHENTICATION||error==ERROR_UNSAFE_RESOURCE){
                     t.autofillBlocked=true;suspendAutofill(t,true);blockReconnect(t);if(t==active())refresh();
                 }
-                if(q.isForMainFrame()){t.autofillBlocked=true;suspendAutofill(t,true);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+error+").",true);}}
+                if(q.isForMainFrame()){finishDesktopReload(t,v);t.autofillBlocked=true;suspendAutofill(t,true);t.failed=true;t.finished=false;t.loading=false;if(t==active()){refresh();updateStatus("Seite konnte nicht geladen werden ("+error+").",true);}}
                 scheduleReconnect(t,v,q,error);
             }
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest q,WebResourceResponse res){
@@ -1065,28 +1067,41 @@ public final class MainActivity extends Activity {
             try{t.desktopScript=androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,desktopViewportScript,java.util.Collections.singleton("*"));}
             catch(RuntimeException ignored){} // Page-finish fallback on older or unsupported providers.
         }
-        // Keep the installed WebView's real brand/version and platform metadata. Only change the mobile hint.
-        if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA)){
-            try{
-                if(t.desktop){
-                    if(t.originalUaMetadata==null)t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);
-                    androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,new androidx.webkit.UserAgentMetadata.Builder(t.originalUaMetadata).setMobile(false).build());
-                }else if(t.originalUaMetadata!=null){
-                    androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,t.originalUaMetadata);
-                    t.originalUaMetadata=null;
-                }
-            }catch(RuntimeException ignored){}
+        // Capture the real metadata before changing the UA, then set the mobile hint
+        // after the UA override because WebView can also update client hints.
+        boolean hints=androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA);
+        if(hints&&t.desktop&&t.originalUaMetadata==null){
+            try{t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);}catch(RuntimeException ignored){}
         }
         settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);web.setInitialScale(0);
         String original=WebSettings.getDefaultUserAgent(this);
-        // Existing desktop user-agent behavior, without inventing a browser version.
         settings.setUserAgentString(t.desktop?DesktopPresentation.desktopUserAgent(original):original);
+        if(hints&&t.originalUaMetadata!=null){
+            try{
+                if(t.desktop)androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,new androidx.webkit.UserAgentMetadata.Builder(t.originalUaMetadata).setMobile(false).build());
+                else {androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,t.originalUaMetadata);t.originalUaMetadata=null;}
+            }catch(RuntimeException ignored){}
+        }
+    }
+    private void finishDesktopReload(Tab t,WebView web){
+        if(t!=null&&web!=null&&t.desktopReload&&t.web==web){
+            t.desktopReload=false;t.desktopReloadGeneration++;
+            web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+        }
     }
     private void toggleDesktop(){
         Tab t=active();if(t==null||t.web==null||clearingData||customView!=null)return;
-        if(t.loading)t.web.stopLoading();
+        WebView web=t.web;
+        dismissAddressSuggestions();if(t.loading)web.stopLoading();
+        finishDesktopReload(t,web);
         t.desktop=!t.desktop;resetReconnect(t);prepareAutofillForNavigation(t,true);
-        applyDesktopPresentation(t,t.web);t.web.reload();toast(t.desktop?"Desktopmodus":"Mobilmodus");
+        // An explicitly requested presentation change gets one fresh reload, not
+        // a global cache wipe or cookie reset. End cache bypass on finish or timeout.
+        long generation=++t.desktopReloadGeneration;t.desktopReload=true;
+        web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        applyDesktopPresentation(t,web);web.reload();
+        root.postDelayed(()->{if(live(t,web)&&generation==t.desktopReloadGeneration)finishDesktopReload(t,web);},15000);
+        toast("Desktop-Modus: "+(t.desktop?"EIN":"AUS"));
     }
     private void bookmark(){
         Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
@@ -1182,8 +1197,27 @@ public final class MainActivity extends Activity {
         Tab t=active();if(t==null||t.web==null){toast("Öffne zuerst eine Webseite.");return;}
         new AlertDialog.Builder(this).setTitle("Developer Tools").setItems(new String[]{"Aktuelles DOM ansehen","HTML-Quelltext (neuer GET)","JavaScript-Konsole","Seiteninfo"},(d,i)->{
             if(t!=active()||!tabs.contains(t)||t.web==null)return;
-            if(i==0)readDom(t);else if(i==1)confirmSource(t);else if(i==2)showText("Konsole (nur lokal)",String.join("\n\n",t.console),"Bis zu 100 lokale Tab-Meldungen seit Navigationsstart (inkl. Frames)",false);else showText("Seiteninfo",t.url+"\n\nTitel: "+t.title+"\n\nUser-Agent: "+t.web.getSettings().getUserAgentString(),"WebView · "+(BrowserPolicy.isHttp(t.url)?"HTTP unverschlüsselt":"HTTPS"),false);
+            if(i==0)readDom(t);else if(i==1)confirmSource(t);else if(i==2)showText("Konsole (nur lokal)",String.join("\n\n",t.console),"Bis zu 100 lokale Tab-Meldungen seit Navigationsstart (inkl. Frames)",false);else showPageInfo(t);
         }).show();
+    }
+    private void showPageInfo(Tab t){
+        if(t!=active()||t.web==null)return;
+        final WebView w=t.web;final long epoch=t.epoch;
+        final String base=t.url+"\n\nTitel: "+t.title+"\n\nModus: "+(t.desktop?"Desktop":"Mobil")+"\n\nUser-Agent: "+w.getSettings().getUserAgentString();
+        final String hint="WebView · "+(BrowserPolicy.isHttp(t.url)?"HTTP unverschlüsselt":"HTTPS");
+        if(!t.finished){showText("Seiteninfo",base,hint,false);return;}
+        w.evaluateJavascript("(function(){return {layout:document.documentElement.clientWidth,inner:window.innerWidth,screen:screen.width,scale:window.visualViewport?window.visualViewport.scale:null,wide:matchMedia('(min-width: 1024px)').matches};})()",raw->{
+            if(!foreground||!live(t,w)||t!=active()||epoch!=t.epoch)return;
+            String details="";
+            try{
+                JSONObject o=new JSONObject(raw);
+                int layout=o.optInt("layout",-1),inner=o.optInt("inner",-1),screen=o.optInt("screen",-1);
+                if(layout>=0&&inner>=0&&screen>=0)details="\n\nLayoutbreite: "+layout+" CSS-px\nFensterbreite: "+inner+" CSS-px\nBildschirmbreite: "+screen+" CSS-px\nDesktop-CSS (≥1024): "+(o.optBoolean("wide")?"JA":"NEIN");
+                double scale=o.optDouble("scale",Double.NaN);
+                if(Double.isFinite(scale)&&scale>0&&scale<100)details+="\nZoom: "+String.format(java.util.Locale.ROOT,"%.2f",scale);
+            }catch(Exception ignored){}
+            showText("Seiteninfo",base+details,hint,false);
+        });
     }
     private void readDom(Tab t){
         if(!t.finished||BrowserPolicy.webUri(t.url)==null||domScript.isEmpty()){toast("Warte, bis die Seite vollständig geladen ist.");return;}

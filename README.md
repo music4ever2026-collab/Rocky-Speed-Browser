@@ -73,3 +73,6 @@ Wird ein HTTP(S)-Link von Android an Rocky übergeben, startet oder reaktiviert 
 
 ### Adressvorschläge
 Beim Tippen in die Adressleiste zeigt Rocky bis zu sechs passende, bereits besuchte HTTP(S)-Seiten aus dem lokalen Verlauf an. Domainpräfixe stehen zuerst, auch ohne „www.“; Seitentitel und Pfade sind ebenfalls durchsuchbar. Erst Tippen auf einen Treffer öffnet die gespeicherte Adresse, normale Suche erfolgt weiterhin erst beim Absenden. Kein Netzabruf von Vorschlägen. Bei „Verlauf speichern: AUS“ werden keine Verlaufsvorschläge gezeigt; Privatmodus unverändert. Gerätetest offen.
+
+### Desktop-Modus
+Der Menüpunkt zeigt „Desktop-Modus: EIN/AUS“ für den aktuellen Tab. Umschalten lädt die Seite erneut, ohne Cookies oder Anmeldedaten zu löschen. Die breite Darstellung versucht einen 1280-CSS-Pixel-Viewport bei sichtbarer Gesamtbreite. Unter Developer Tools → Seiteninfo stehen die gemessene Layoutbreite, der Desktop-CSS-Breakpoint und ggf. der Zoom. Webseiten können eigene Layoutbedingungen anwenden, deshalb ist eine mit Chrome identische Darstellung nicht für jede Seite garantiert. Gerätetest offen.

@@ -115,3 +115,6 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Lokale Vorschläge aus bereits besuchten Seiten beim Tippen; bis sechs Treffer, Domain zuerst, Titel/Pfad, explizite Auswahl.
 - [x] Kein Netz-Prefetch, keine fremden Konten, Verlauf AUS und Löschen respektiert; Privatmodus unverändert.
 - [ ] Echter Gerätetest, insbesondere Tastatur/Scrollen/Verlauf-AUS.
+
+- [x] Desktopmodus nach realem GitHub-Vergleich: alle Meta-Viewport-Tags während Parse und nach Laden, temporär frischer Reload, aktueller Menüstatus EIN/AUS, numerische lokale Seiteninfo.
+- [ ] Echte Desktop-/Mobil-Layoutprüfung auf Gerät und Erhalt normaler Logins.
