@@ -65,7 +65,7 @@ public final class MainActivity extends Activity {
     private long dataGeneration;
     private AlertDialog dataDialog;
     private BrowserSessionStore sessionStore;
-    private String domScript="";
+    private String domScript="",desktopViewportScript="";
     private View customView;
     private Button pipButton;
     private boolean pipRequested,pipSession;
@@ -84,6 +84,8 @@ public final class MainActivity extends Activity {
         String url="",title="Neuer Tab";
         long epoch;
         boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
+        androidx.webkit.ScriptHandler desktopScript;
+        androidx.webkit.UserAgentMetadata originalUaMetadata;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
         final MediaCompatibility mediaCompatibility=new MediaCompatibility();
@@ -101,6 +103,10 @@ public final class MainActivity extends Activity {
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
+        }catch(Exception ignored){}
+        try(InputStream in=getAssets().open("desktop-viewport.js"); ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>8192)throw new IllegalStateException("Viewport script limit");}
+            desktopViewportScript=new String(out.toByteArray(),StandardCharsets.UTF_8);
         }catch(Exception ignored){}
         createUi();
         Intent launch=getIntent();boolean external=state==null&&launch!=null&&Intent.ACTION_VIEW.equals(launch.getAction())&&BrowserPolicy.webUri(launch.getDataString())!=null;
@@ -692,6 +698,7 @@ public final class MainActivity extends Activity {
         if(t.web!=null)persistNormalCookies();
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
+        removeDesktopScript(t);t.originalUaMetadata=null;
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
     private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
@@ -734,6 +741,7 @@ public final class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(true);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if(t.desktop)applyDesktopPresentation(t,w);
         normalCookies=CookieManager.getInstance();normalCookies.setAcceptCookie(privacy.acceptCookies());
         normalCookies.setAcceptThirdPartyCookies(w,false);
         w.setWebViewClient(new WebViewClient(){
@@ -750,7 +758,9 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v,String url){
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
-                if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();}
+                if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();
+                    if(t.desktop&&t.desktopScript==null&&!desktopViewportScript.isEmpty())v.evaluateJavascript(desktopViewportScript,null);
+                }
                 saveSession();
                 if(t==active()){if(!address.hasFocus())address.setText(t.url);refresh();}
             }
@@ -941,12 +951,38 @@ public final class MainActivity extends Activity {
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,t.url);
         startActivity(Intent.createChooser(send,"Adresse teilen"));
     }
+    private void removeDesktopScript(Tab t){
+        if(t.desktopScript!=null){try{t.desktopScript.remove();}catch(RuntimeException ignored){}t.desktopScript=null;}
+    }
+    private void applyDesktopPresentation(Tab t,WebView web){
+        WebSettings settings=web.getSettings();
+        removeDesktopScript(t);
+        if(t.desktop&&!desktopViewportScript.isEmpty()&&androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
+            try{t.desktopScript=androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,desktopViewportScript,java.util.Collections.singleton("*"));}
+            catch(RuntimeException ignored){} // Page-finish fallback on older or unsupported providers.
+        }
+        // Keep the installed WebView's real brand/version and platform metadata. Only change the mobile hint.
+        if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA)){
+            try{
+                if(t.desktop){
+                    if(t.originalUaMetadata==null)t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);
+                    androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,new androidx.webkit.UserAgentMetadata.Builder(t.originalUaMetadata).setMobile(false).build());
+                }else if(t.originalUaMetadata!=null){
+                    androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,t.originalUaMetadata);
+                    t.originalUaMetadata=null;
+                }
+            }catch(RuntimeException ignored){}
+        }
+        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);web.setInitialScale(0);
+        String original=WebSettings.getDefaultUserAgent(this);
+        // Existing desktop user-agent behavior, without inventing a browser version.
+        settings.setUserAgentString(t.desktop?DesktopPresentation.desktopUserAgent(original):original);
+    }
     private void toggleDesktop(){
-        Tab t=active();if(t==null||t.web==null)return;t.desktop=!t.desktop;resetReconnect(t);prepareAutofillForNavigation(t,true);
-        WebSettings s=t.web.getSettings();String original=WebSettings.getDefaultUserAgent(this);
-        // Use the existing engine version; do not advertise a made-up modern Chrome version.
-        String desktop=original.replaceAll("\\([^)]*Android[^)]*\\)","(X11; Linux x86_64)").replace(" Mobile","").replace("; wv","");
-        s.setUserAgentString(t.desktop?desktop:original);t.web.reload();toast(t.desktop?"Desktopmodus":"Mobilmodus");
+        Tab t=active();if(t==null||t.web==null||clearingData||customView!=null)return;
+        if(t.loading)t.web.stopLoading();
+        t.desktop=!t.desktop;resetReconnect(t);prepareAutofillForNavigation(t,true);
+        applyDesktopPresentation(t,t.web);t.web.reload();toast(t.desktop?"Desktopmodus":"Mobilmodus");
     }
     private void bookmark(){
         Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;
@@ -1107,7 +1143,7 @@ public final class MainActivity extends Activity {
             }).setNeutralButton("Standard Downloads",(d,i)->{toast(destinations.reset()?"Standardordner wiederhergestellt.":"Einstellung konnte nicht geändert werden.");}).show();
     }
     private static final class DownloadRow {
-        long id,bytes,total;int status;String title,mime;DownloadDestinations.Job job;
+        long id,bytes,total;int status,reason;String title,mime;DownloadDestinations.Job job;
         boolean sourceReady(){return status==DownloadManager.STATUS_SUCCESSFUL;}
         boolean complete(){return job==null?sourceReady():job.state==DownloadDestinations.DONE;}
         String detail(android.content.Context context){
@@ -1119,6 +1155,7 @@ public final class MainActivity extends Activity {
                 else if(sourceReady())state="Übergabe ausstehend · "+job.label;
                 else state+=" · "+job.label;
             }
+            if(status==DownloadManager.STATUS_FAILED&&reason==DownloadManager.ERROR_FILE_ALREADY_EXISTS)state="Name schon vorhanden · Download erneut starten";
             int pct=DownloadIndex.percent(bytes,total);
             return state+(total>0?" · "+android.text.format.Formatter.formatFileSize(context,total):bytes>0?" · "+android.text.format.Formatter.formatFileSize(context,bytes):"")+(pct>=0&&!complete()?" · "+pct+" %":"");
         }
@@ -1133,7 +1170,7 @@ public final class MainActivity extends Activity {
                 DownloadRow r=new DownloadRow();r.id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
                 if(!ids.contains(r.id))continue;
                 r.title=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));r.mime=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
-                r.status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));r.bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));r.total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                r.status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));r.reason=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));r.bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));r.total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
                 byId.put(r.id,r);
             }
         }catch(Exception e){toast("Downloadstatus konnte nicht gelesen werden.");}
@@ -1220,8 +1257,8 @@ public final class MainActivity extends Activity {
     }
     private void launchDownloadedFile(Uri uri,String mime,boolean apk){
         try{
-            Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
-                .setClipData(ClipData.newRawUri("Download",uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            view.setClipData(ClipData.newRawUri("Download",uri));
             // Do not force a chooser: Android may offer and remember the user\u2019s preferred handler.
             startActivity(view);
         }catch(Exception e){toast(apk?"Paketinstaller nicht verfügbar. Bitte APK im Dateimanager öffnen.":"Datei konnte nicht geöffnet werden.");}
@@ -1231,11 +1268,12 @@ public final class MainActivity extends Activity {
         String guessed=URLUtil.guessFileName(url,disposition,mime);
         DownloadDestinations.Folder folder=destinations.current();
         if(folder.custom()&&(!destinations.usable(folder)||!destinations.canQueue())){toast("Zielordner nicht verfügbar oder zu viele offene Übergaben. Bitte Einstellung prüfen.");return;}
-        String name=System.currentTimeMillis()+"-"+(folder.custom()?java.util.UUID.randomUUID().toString().substring(0,8)+"-":"")+BrowserPolicy.safeFilename(guessed);
+        String originalName=BrowserPolicy.safeFilename(guessed);
         String detail=BrowserPolicy.isHttp(url)?"\nHTTP ist unverschlüsselt.":"";
-        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(name+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nZielordner: "+folder.label+(folder.custom()?" (Übergabe bei geöffnetem Browser)":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
+        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(originalName+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nZielordner: "+folder.label+(folder.custom()?" (Übergabe bei geöffnetem Browser)":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Download",(d,w)->{
                 try{
+                    String name=destinations.availableName(folder,originalName);
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url)).setTitle(name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     if(mime!=null&&!mime.isEmpty())req.setMimeType(mime);
                     if(folder.custom()){

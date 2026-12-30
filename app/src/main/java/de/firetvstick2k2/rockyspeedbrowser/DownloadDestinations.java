@@ -111,6 +111,52 @@ final class DownloadDestinations {
         releaseUnused(j.tree);return true;
     }
     private synchronized boolean save(Job j){try{return prefs.edit().putString(JOB+j.id,serialize(j)).commit();}catch(Exception e){return false;}}
+    /** Candidate names, not reservations: Android DownloadManager refuses existing destinations. */
+    synchronized String availableName(Folder folder,String original)throws IOException{
+        Set<String> used=new HashSet<>();
+        if(folder.custom()){
+            if(!usable(folder))throw new IOException("Zielordner nicht verfügbar");
+            used.addAll(folderNames(Uri.parse(folder.uri)));
+            File base=context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if(base==null)throw new IOException("Zwischenspeicher fehlt");
+            addFileNames(used,new File(base,STAGING));
+            for(Job j:jobs())if(j.state!=DONE)used.add(j.name);
+        }else{
+            File dir=android.os.Build.VERSION.SDK_INT>=29?Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS):context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if(dir==null)throw new IOException("Downloadordner fehlt");
+            addFileNames(used,dir);
+        }
+        // Include pending own DownloadManager destinations even before the file appears on disk.
+        DownloadManager dm=(DownloadManager)context.getSystemService(Context.DOWNLOAD_SERVICE);
+        try(Cursor c=dm.query(new DownloadManager.Query())){
+            if(c==null)throw new IOException("Downloadliste nicht verfügbar");
+            int count=0;while(c.moveToNext()){
+                if(++count>10000)throw new IOException("Zu viele Downloads für sichere Namenswahl");
+                int status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                if(status!=DownloadManager.STATUS_FAILED||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))==DownloadManager.ERROR_FILE_ALREADY_EXISTS){
+                    String name=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
+                    if(name!=null)used.add(name);
+                }
+            }
+        }
+        return DownloadNames.available(original,used);
+    }
+    private static void addFileNames(Set<String> names,File dir)throws IOException{
+        String[] files=dir.list();
+        if(files!=null){if(files.length>10000)throw new IOException("Zu viele Dateien für sichere Namenswahl");Collections.addAll(names,files);}
+    }
+    private Set<String> folderNames(Uri tree)throws IOException{
+        Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+        Set<String> names=new HashSet<>();
+        try(Cursor c=resolver.query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+            if(c==null)throw new IOException("Zielordner nicht lesbar");
+            int count=0;while(c.moveToNext()){
+                if(++count>10000)throw new IOException("Zu viele Zieldateien");
+                String name=c.getString(0);if(name!=null)names.add(name);
+            }
+        }
+        return names;
+    }
     void stage(DownloadManager.Request request,String name)throws IOException{
         File base=context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if(base==null)throw new IOException("Zwischenspeicher fehlt");
@@ -159,11 +205,19 @@ final class DownloadDestinations {
             }
             try(InputStream in=resolver.openInputStream(temporary)){if(in==null)throw new IOException("Kein Lesezugriff");verified=DownloadTransferPolicy.stream(in,null);}
             if(!DownloadTransferPolicy.validCopy(written,verified,expected))throw new IOException("Prüfsumme oder Länge abweichend");
-            Uri result=DocumentsContract.renameDocument(resolver,temporary,j.name);
+            // Check again at publication time; another app may have created a file meanwhile.
+            String finalName=DownloadNames.available(j.name,folderNames(tree));
+            Uri result=DocumentsContract.renameDocument(resolver,temporary,finalName);
             if(!local(result))throw new IOException("Zieldatei konnte nicht benannt werden");
             renamed=true;
             try(InputStream in=resolver.openInputStream(result)){if(in==null||!DownloadTransferPolicy.validCopy(written,DownloadTransferPolicy.stream(in,null),expected))throw new IOException("Zieldatei nicht verifiziert");}
-            Job done=j.next(DONE,result.toString(),written.bytes);
+            String displayedName;
+            try(Cursor c=resolver.query(result,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                if(c==null||!c.moveToFirst())throw new IOException("Dateiname nicht verfügbar");
+                displayedName=c.getString(0);
+                if(!DownloadNames.valid(displayedName))throw new IOException("Dateiname ungültig");
+            }
+            Job done=new Job(j.id,new Folder(j.tree,j.label),displayedName,j.mime,DONE,result.toString(),written.bytes);
             if(!save(done))throw new IOException("Ziel konnte nicht registriert werden");
             committed=true;
             // Delete only the app-owned temporary DownloadManager stage after verified final copy and durable metadata.

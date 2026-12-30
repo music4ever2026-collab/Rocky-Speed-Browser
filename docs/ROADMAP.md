@@ -96,3 +96,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 ### APK-Öffnen
 - [x] Explizite Android-Paketinstallationsübergabe für fertige APK-Downloads, normale Quellfreigabe, Android-Standard-App statt erzwungener Programmauswahl und separate System-Installationsbestätigung.
 - [ ] Gerätetest mit eigener signierter APK bei fehlender/erteilter Freigabe und Abbruch; Nicht-APK-Downloads prüfen.
+
+### Desktopdarstellung und Originaldateinamen
+- [x] Desktop-Tab: User-Agent plus breite Präsentation und optionaler nicht-mobiler Client Hint; Mobilmodus wiederherstellbar.
+- [x] Downloadnamen ohne Zeitstempel bei neuen Dateien, nummerierte Konfliktnamen; Android-Speichergrenzen und Fehler sichtbar, vorhandene Dateien nicht gezielt überschreiben.
+- [ ] Gerätetest Desktop/Mobil und Standard/eigener Downloadordner mit zweimal gleicher Datei, APK-Paketinstaller und Standard-App-Auswahl.
