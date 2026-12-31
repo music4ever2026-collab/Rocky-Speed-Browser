@@ -1,0 +1,41 @@
+package de.firetvstick2k2.rockyspeedbrowser.gecko;
+
+import java.net.URI;
+import java.util.Locale;
+
+/** Test browser: explicit HTTPS, plus the engine's blank/license/build pages. No intent dispatch. */
+final class NavigationPolicy {
+    private NavigationPolicy() {}
+    static URI https(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 32768
+                || raw.chars().anyMatch(c -> c < 33 || c == 127 || c == '\\')) return null;
+        try {
+            URI uri = new URI(raw);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                    || uri.getRawUserInfo() != null || uri.getPort() == 0 || uri.getPort() > 65535) return null;
+            return uri;
+        } catch (Exception e) { return null; }
+    }
+    static boolean allowed(String raw) {
+        return https(raw) != null || "about:blank".equals(raw) || "about:license".equals(raw)
+                || "about:buildconfig".equals(raw);
+    }
+    static String typed(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (allowed(t)) return t;
+        if (t.isEmpty() || t.contains(":") || t.startsWith("/") || t.contains(" ")) return null;
+        String u = "https://" + t;
+        return https(u) == null ? null : u;
+    }
+    static String origin(String raw) {
+        URI u = https(raw);
+        if (u == null) return "";
+        String host = u.getHost().toLowerCase(Locale.ROOT);
+        return "https://" + host + (u.getPort() != -1 && u.getPort() != 443 ? ":" + u.getPort() : "");
+    }
+    static String displayHost(String raw) {
+        String origin = origin(raw);
+        return origin.isEmpty() ? (allowed(raw) ? "Lokale Browserseite" : "Unbekannte Herkunft") : origin;
+    }
+}

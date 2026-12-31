@@ -3,8 +3,14 @@ name: Rocky Speed Browser Android
 on:
   push:
     branches: [development]
+    paths-ignore:
+      - 'gecko-test/**'
+      - '.github/workflows/gecko-test.yml'
   pull_request:
     branches: [development]
+    paths-ignore:
+      - 'gecko-test/**'
+      - '.github/workflows/gecko-test.yml'
 
 permissions:
   contents: read
