@@ -86,6 +86,29 @@ public class BrowserSessionStoreTest {
         assertFalse(p.data.containsKey("url1"));assertFalse(p.data.containsKey("url2"));
         assertEquals("https://example.org/home",restarted.homeUrl());assertEquals(SearchEngine.BING,restarted.searchEngine());
     }
+    @Test public void desktopModePersistsPerTabAndAsNewTabDefault(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        assertFalse(store.desktopDefault());store.setDesktopDefault(true);
+        BrowserSession current=new BrowserSession(Arrays.asList(
+            new BrowserSession.Page("https://example.org/a","A",true),
+            new BrowserSession.Page("","",true),new BrowserSession.Page("https://example.net","B",false)),1);
+        store.save(current);
+        BrowserSessionStore restarted=new BrowserSessionStore(p.prefs);assertTrue(restarted.desktopDefault());
+        assertEquals(current,restarted.read());
+        restarted.save(new BrowserSession(Arrays.asList(new BrowserSession.Page("https://example.org/a","A",false)),0));
+        assertFalse(new BrowserSessionStore(p.prefs).read().pages.get(0).desktop);
+        assertFalse(p.data.containsKey("desktop1"));
+        restarted.setRestoreEnabled(false);
+        assertFalse(p.data.containsKey("desktop0"));assertTrue(restarted.desktopDefault());
+        restarted.setDesktopDefault(false);assertFalse(new BrowserSessionStore(p.prefs).desktopDefault());
+    }
+    @Test public void desktopModeLegacyAndCorruptPreferenceDefaultToMobile(){
+        Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
+        p.data.put("count",1);p.data.put("url0","https://example.org");
+        assertFalse(store.read().pages.get(0).desktop);
+        p.data.put("desktop0","bad");p.data.put("desktop_default","bad");
+        assertFalse(store.read().pages.get(0).desktop);assertFalse(store.desktopDefault());
+    }
     @Test public void searchEngineIsPersistedAndInvalidValueDefaults(){
         Preferences p=new Preferences();BrowserSessionStore store=new BrowserSessionStore(p.prefs);
         assertEquals(SearchEngine.GOOGLE,store.searchEngine());store.setSearchEngine(SearchEngine.DUCKDUCKGO);

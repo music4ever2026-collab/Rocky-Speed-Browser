@@ -50,6 +50,12 @@ public class BrowserSessionTest {
         assertEquals("https://example.org/a",BrowserSession.homeInput("https://example.org/a"));
         for(String bad:new String[]{null,"","Google Suche","javascript:alert(1)","file:///x","ftp://example.org","//example.org","https://user:pass@example.org","https://example.org:0"})assertNull(bad,BrowserSession.homeInput(bad));
     }
+    @Test public void modeChangeAltersSnapshotEvenWhenUrlAndTitleSame(){
+        BrowserSession a=new BrowserSession(Arrays.asList(new BrowserSession.Page("https://example.org","A",true)),0);
+        BrowserSession b=new BrowserSession(Arrays.asList(new BrowserSession.Page("https://example.org","A",false)),0);
+        assertNotEquals(a,b);assertTrue(a.pages.get(0).desktop);
+        assertFalse(new BrowserSession.Page("https://example.org","A").desktop);
+    }
     @Test public void unchangedSnapshotIsEqualButSelectionAndUrlChangesAreNot(){
         BrowserSession.Page a=new BrowserSession.Page("https://example.org","A"),b=new BrowserSession.Page("","B");
         BrowserSession s=new BrowserSession(Arrays.asList(a,b),0);

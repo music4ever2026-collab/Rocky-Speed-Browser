@@ -5,11 +5,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-/** Bounded URL/title/order only, never WebView state, cookies, POST data or security exceptions. */
+/** Bounded URL/title/order and explicit desktop preference only, never WebView state, cookies, POST data or security exceptions. */
 final class BrowserSession {
     static final class Page {
         final String url, title;
-        Page(String url, String title) {
+        final boolean desktop;
+        Page(String url, String title) {this(url,title,false);}
+        Page(String url, String title, boolean desktop) {
+            this.desktop=desktop;
             this.url=BrowserPolicy.webUri(url)==null?"":url;
             this.title=this.url.isEmpty()?"Neuer Tab":boundedTitle(title);
         }
@@ -21,9 +24,9 @@ final class BrowserSession {
         }
         @Override public boolean equals(Object other) {
             if(!(other instanceof Page))return false;
-            Page p=(Page)other;return url.equals(p.url)&&title.equals(p.title);
+            Page p=(Page)other;return url.equals(p.url)&&title.equals(p.title)&&desktop==p.desktop;
         }
-        @Override public int hashCode(){return Objects.hash(url,title);}
+        @Override public int hashCode(){return Objects.hash(url,title,desktop);}
     }
     final List<Page> pages;
     final int selected;

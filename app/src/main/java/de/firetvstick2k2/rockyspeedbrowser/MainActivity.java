@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
         boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
         androidx.webkit.UserAgentMetadata originalUaMetadata;
         androidx.webkit.ScriptHandler desktopViewportHandler;
+        boolean desktopViewportUsed;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
         final MediaCompatibility mediaCompatibility=new MediaCompatibility();
@@ -128,7 +129,7 @@ public final class MainActivity extends Activity {
         BrowserSession previous=sessionStore.read();
         if(!previous.pages.isEmpty()){
             for(BrowserSession.Page saved:previous.pages){
-                Tab tab=new Tab();tab.url=saved.url;tab.title=saved.title;tab.pendingRestore=!saved.url.isEmpty();tabs.add(tab);
+                Tab tab=new Tab();tab.url=saved.url;tab.title=saved.title;tab.desktop=saved.desktop;tab.pendingRestore=!saved.url.isEmpty();tabs.add(tab);
             }
             switchTab(previous.selected,!external);
         }else{
@@ -274,7 +275,7 @@ public final class MainActivity extends Activity {
         menuAction(m,"Verlauf",true,()->showList(false));
         menuAction(m,"Downloads",true,this::showDownloads);
         menuAction(m,"Privates Fenster",!clearingData,this::openPrivateWindow);
-        menuAction(m,"Desktop-Modus: "+(web&&t.desktop?"EIN":"AUS"),web,this::toggleDesktop);
+        menuAction(m,"Desktop-Modus: "+(t!=null&&t.desktop?"EIN":"AUS"),t!=null&&!clearingData,this::toggleDesktop);
         menuAction(m,"Seitensuche",web,this::showFind);
         menuAction(m,"Adresse teilen",url,this::sharePage);
         menuAction(m,"</> Developer Tools",web,this::developerMenu);
@@ -297,7 +298,7 @@ public final class MainActivity extends Activity {
     private void saveSession(){
         if(sessionStore==null||destroyed||active()==null)return;
         List<BrowserSession.Page> pages=new ArrayList<>();
-        for(Tab tab:tabs)pages.add(new BrowserSession.Page(tab.url,tab.title));
+        for(Tab tab:tabs)pages.add(new BrowserSession.Page(tab.url,tab.title,tab.desktop));
         sessionStore.save(new BrowserSession(pages,selected));
     }
     private void homeSettings(){
@@ -476,7 +477,7 @@ public final class MainActivity extends Activity {
     private void parkPagesForDataClear(){
         hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();
         for(Tab t:tabs){
-            dispose(t);t.loading=false;t.finished=false;t.failed=false;t.desktop=false;t.progress=0;
+            dispose(t);t.loading=false;t.finished=false;t.failed=false;t.progress=0;
             t.pendingRestore=BrowserPolicy.webUri(t.url)!=null;
         }
         showToolbar();Tab t=active();
@@ -690,7 +691,7 @@ public final class MainActivity extends Activity {
     }
     private void addTab(boolean select){
         if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");return;}
-        Tab t=new Tab();tabs.add(t);
+        Tab t=new Tab();t.desktop=sessionStore.desktopDefault();tabs.add(t);
         if(select||selected<0)switchTab(tabs.size()-1);else {refresh();saveSession();}
     }
     private void switchTab(int index){switchTab(index,true);}
@@ -735,7 +736,7 @@ public final class MainActivity extends Activity {
         if(t.web!=null)persistNormalCookies();
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
-        t.originalUaMetadata=null;t.desktopViewportHandler=null;
+        t.originalUaMetadata=null;t.desktopViewportHandler=null;t.desktopViewportUsed=false;
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
     private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
@@ -752,7 +753,7 @@ public final class MainActivity extends Activity {
         Tab t=active();if(t==null)return;
         String configured=sessionStore.homeUrl();if(!configured.isEmpty()){showToolbar();navigate(configured);return;}
         hideCustom();cancelSource();cancelFile();closeFind();webHost.removeAllViews();dispose(t);
-        t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.desktop=false;t.pendingRestore=false;
+        t.url="";t.title="Neuer Tab";t.failed=false;t.loading=false;t.finished=false;t.pendingRestore=false;
         showHome();address.clearFocus();setAddressText("");refresh();saveSession();
     }
     private void setAddressText(String value){
@@ -884,13 +885,13 @@ public final class MainActivity extends Activity {
                 if(!live(t,v)||url==null||!url.equals(v.getUrl()))return;
                 checkMediaOrigin(t,url);t.autofillNavPending=false;t.url=url;t.title=v.getTitle()==null?url:v.getTitle();t.loading=false;t.finished=!t.failed;
                 if(t.finished&&BrowserPolicy.webUri(url)!=null){store.history(url,t.title);persistNormalCookies();}
-                finishDesktopReload(t,v);saveSession();
+                finishDesktopReload(t,v);if(t.finished)synchronizeDesktopViewport(t,v);saveSession();
                 if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
                 if(live(t,v)){
                     checkMediaOrigin(t,url);
-                    if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){if(!url.equals(t.url)){if(t==active()&&pullHost!=null)pullHost.cancelGesture();cancelReconnect(t);}t.url=url;saveSession();}
+                    if(BrowserPolicy.webUri(url)!=null&&url.equals(v.getUrl())){if(!url.equals(t.url)){if(t==active()&&pullHost!=null)pullHost.cancelGesture();cancelReconnect(t);synchronizeDesktopViewport(t,v);}t.url=url;saveSession();}
                     if(t==active()){if(!address.hasFocus())setAddressText(t.url);refresh();}
                 }
             }
@@ -912,7 +913,7 @@ public final class MainActivity extends Activity {
                 if(q.isForMainFrame()){t.autofillBlocked=true;suspendAutofill(t,true);if(t==active())updateStatus("HTTP "+code,true);}
             }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
-                if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.desktopViewportHandler=null;t.originalUaMetadata=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
+                if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.desktopViewportHandler=null;t.desktopViewportUsed=false;t.originalUaMetadata=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
                     if(t==active()){hideCustom();cancelSource();cancelFile();}
                     else t.pendingRestore=BrowserPolicy.webUri(t.url)!=null;
                     detach(v);v.destroy();
@@ -1197,6 +1198,17 @@ public final class MainActivity extends Activity {
             }catch(RuntimeException ignored){}
         }
     }
+    private static final String DESKTOP_VIEWPORT_OFF="window.dispatchEvent(new Event('rocky-desktop-viewport-off'));";
+    private void synchronizeDesktopViewport(Tab t,WebView web){
+        if(!live(t,web))return;
+        if(t.desktop&&t.desktopViewportHandler!=null&&!desktopViewportScript.isEmpty()){
+            // Reconcile cached documents and same-document history transitions.
+            // The local script is idempotent and only touches viewport metadata.
+            web.evaluateJavascript(desktopViewportScript,null);
+        }else if(!t.desktop&&t.desktopViewportUsed){
+            web.evaluateJavascript(DESKTOP_VIEWPORT_OFF,null);
+        }
+    }
     private boolean configureDesktopViewport(Tab t,WebView web){
         // Register only for subsequent documents when desktop mode is explicitly on.
         // No JavaScript bridge, no network fetch and no changes to security settings.
@@ -1207,7 +1219,7 @@ public final class MainActivity extends Activity {
         if(!t.desktop||desktopViewportScript.isEmpty()||!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))return false;
         try{
             t.desktopViewportHandler=androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,desktopViewportScript,java.util.Collections.singleton("*"));
-            return true;
+            t.desktopViewportUsed=true;return true;
         }catch(RuntimeException ignored){return false;}
     }
     private void finishDesktopReload(Tab t,WebView web){
@@ -1217,11 +1229,14 @@ public final class MainActivity extends Activity {
         }
     }
     private void toggleDesktop(){
-        Tab t=active();if(t==null||t.web==null||clearingData||customView!=null)return;
+        Tab t=active();if(t==null||clearingData||customView!=null)return;
         WebView web=t.web;
-        dismissAddressSuggestions();if(t.loading)web.stopLoading();
+        dismissAddressSuggestions();if(web!=null&&t.loading)web.stopLoading();
         finishDesktopReload(t,web);
-        t.desktop=!t.desktop;resetReconnect(t);prepareAutofillForNavigation(t,true);
+        t.desktop=!t.desktop;sessionStore.setDesktopDefault(t.desktop);saveSession();
+        if(web==null){toast("Desktop-Modus: "+(t.desktop?"EIN":"AUS"));return;}
+        if(!t.desktop&&t.desktopViewportUsed)web.evaluateJavascript(DESKTOP_VIEWPORT_OFF,null);
+        resetReconnect(t);prepareAutofillForNavigation(t,true);
         // An explicitly requested presentation change gets one fresh reload, not
         // a global cache wipe or cookie reset. End cache bypass on finish or timeout.
         long generation=++t.desktopReloadGeneration;t.desktopReload=true;
