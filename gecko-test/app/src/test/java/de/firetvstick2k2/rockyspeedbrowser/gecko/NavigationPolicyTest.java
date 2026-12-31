@@ -13,4 +13,22 @@ public class NavigationPolicyTest {
     @Test public void originOmitsSecretsAndPath(){ assertEquals("https://example.org:8443",NavigationPolicy.origin("https://EXAMPLE.org:8443/callback?code=secret#token")); }
     @Test public void explicitLocalPages(){ assertTrue(NavigationPolicy.allowed("about:blank"));assertTrue(NavigationPolicy.allowed("about:license"));assertTrue(NavigationPolicy.allowed("about:buildconfig"));assertFalse(NavigationPolicy.allowed("about:debugging")); }
     @Test public void visibleAddressHidesPrivateParametersAndPaths(){assertEquals("https://passwords.google.com",NavigationPolicy.visibleAddress("https://passwords.google.com/password/example?token=placeholder"));assertEquals("",NavigationPolicy.visibleAddress("about:blank"));assertEquals("about:license",NavigationPolicy.visibleAddress("about:license"));assertEquals("",NavigationPolicy.visibleAddress("http://example.org"));}
+    @Test public void addressBarSupportsOrdinarySearch(){
+        assertEquals("https://www.google.com/search?q=Rocky+Gecko",NavigationPolicy.addressInput("Rocky Gecko",SearchEngine.GOOGLE));
+        assertEquals("https://duckduckgo.com/?q=Rocky",NavigationPolicy.addressInput("Rocky",SearchEngine.DUCKDUCKGO));
+    }
+    @Test public void addressBarPreservesExplicitHttpsAndBareHosts(){
+        String uri="https://accounts.google.com/o/oauth2/v2/auth?state=placeholder";
+        assertEquals(uri,NavigationPolicy.addressInput(uri,SearchEngine.BING));
+        assertEquals("https://github.com/owner/repo",NavigationPolicy.addressInput("github.com/owner/repo",SearchEngine.GOOGLE));
+        assertEquals("https://192.168.4.1",NavigationPolicy.addressInput("192.168.4.1",SearchEngine.GOOGLE));
+    }
+    @Test public void addressBarNeverSearchesUnsupportedOrMalformedUrls(){
+        for(String u:new String[]{"http://example.org","https://bad domain","file:///tmp/x","intent://x","https://a@b.example/","www.bad domain","/private/path","bad@account","site?token=placeholder"})
+            assertNull(NavigationPolicy.addressInput(u,SearchEngine.GOOGLE));
+    }
+    @Test public void addressBarRejectsEmptyAndControlInput(){
+        assertNull(NavigationPolicy.addressInput("  ",SearchEngine.GOOGLE));
+        assertNull(NavigationPolicy.addressInput("abc\nxyz",SearchEngine.GOOGLE));
+    }
 }

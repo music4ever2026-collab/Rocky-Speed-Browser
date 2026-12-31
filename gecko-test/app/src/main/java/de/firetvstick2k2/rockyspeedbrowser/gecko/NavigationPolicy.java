@@ -28,6 +28,17 @@ final class NavigationPolicy {
         String u = "https://" + t;
         return https(u) == null ? null : u;
     }
+    /** Address bar: explicit URLs are never turned into search queries on validation failure. */
+    static String addressInput(String raw,SearchEngine engine) {
+        if(raw==null||raw.length()>32768||raw.chars().anyMatch(c->c<32||c==127))return null;
+        String t=raw.trim();if(t.isEmpty())return null;
+        if(allowed(t))return t;
+        // An explicitly typed scheme, path, userinfo, or malformed URL is not sent to search.
+        if(t.contains(":")||t.startsWith("/")||t.contains("\\")||t.contains("@"))return null;
+        if(!t.contains(" ")&&(t.contains(".")||"localhost".equalsIgnoreCase(t)))return typed(t);
+        if(t.startsWith("www.")||t.contains("/")||t.contains("?")||t.contains("#"))return null;
+        return (engine==null?SearchEngine.GOOGLE:engine).searchUri(t);
+    }
     static String origin(String raw) {
         URI u = https(raw);
         if (u == null) return "";

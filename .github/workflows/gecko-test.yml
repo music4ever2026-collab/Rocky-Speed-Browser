@@ -43,7 +43,7 @@ jobs:
           assert files, "Missing test reports"
           roots=[ET.parse(f).getroot() for f in files]
           counts={key:sum(int(r.attrib.get(key,0)) for r in roots) for key in ("tests","failures","errors","skipped")}
-          assert counts["tests"] >= 8 and counts["failures"] == counts["errors"] == counts["skipped"] == 0, counts
+          assert counts["tests"] >= 18 and counts["failures"] == counts["errors"] == counts["skipped"] == 0, counts
           print("Verified Gecko navigation policy tests:",counts)
           PY
       - name: Assemble separate unsigned release (no signing secrets)
@@ -146,3 +146,73 @@ jobs:
             SIGNER-SHA256.txt
           if-no-files-found: error
           retention-days: 7
+
+  direct-test-preview:
+    needs: signed-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && github.repository_id == '1513214034' && github.repository_owner == 'music4ever2026-collab'
+    # No signing secrets, no checkout or build in this job. Publish only verified Gecko test artifacts.
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install independent verification tools
+        run: sdkmanager "build-tools;36.1.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rocky-gecko-test-signed-${{ github.run_number }}-${{ github.run_attempt }}
+      - name: Check signed Gecko test package again before publishing
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.1.0"
+          "$tools/apksigner" verify --print-certs Rocky-Gecko-TEST.apk > "$RUNNER_TEMP/gecko-preview-cert.txt"
+          "$tools/zipalign" -c -P 16 4 Rocky-Gecko-TEST.apk
+          "$tools/aapt" dump badging Rocky-Gecko-TEST.apk > "$RUNNER_TEMP/gecko-preview-badging.txt"
+          grep -F "package: name='de.firetvstick2k2.rockyspeedbrowser.gecko' versionCode='$GITHUB_RUN_NUMBER' versionName='0.1-gecko.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/gecko-preview-badging.txt"
+          grep -F "application-label:'Rocky Gecko TEST'" "$RUNNER_TEMP/gecko-preview-badging.txt"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/gecko-preview-badging.txt"
+          ! grep -Fq 'application-debuggable' "$RUNNER_TEMP/gecko-preview-badging.txt"
+          test "$(grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/gecko-preview-cert.txt")" = 1
+          sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/gecko-preview-cert.txt" > "$RUNNER_TEMP/gecko-preview-signer.txt"
+          cmp SIGNER-SHA256.txt "$RUNNER_TEMP/gecko-preview-signer.txt"
+          grep -Fx 'c60dfdc891073bc345a1f71a7e7132b14e85d8073a276b97d25eb2f6f473a74a' SIGNER-SHA256.txt
+          python3 - <<'PY'
+          import hashlib,zipfile
+          with zipfile.ZipFile("Rocky-Gecko-TEST.apk") as apk:
+              assert hashlib.sha256(apk.read("assets/omni.ja")).hexdigest()=="2f4aba2fc4291ab3b947e71b22dac992232cd7f82dedbfb1a49103d858621405"
+              assert all(apk.namelist().count("lib/arm64-v8a/"+n)==1 for n in ("libxul.so","libmozglue.so"))
+          print("Verified pinned signed Gecko engine before preview.")
+          PY
+      - name: Publish explicitly separate signed Gecko test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = "1513214034"
+          test "$GITHUB_REPOSITORY_OWNER" = "music4ever2026-collab"
+          test "$GITHUB_REF" = refs/heads/development
+          tag="rocky-gecko-test-build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" Rocky-Gecko-TEST.apk SHA256SUMS.txt SIGNER-SHA256.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Rocky Gecko TEST – Build $GITHUB_RUN_NUMBER (ARM64)" --notes "Separat installierbare, signierte Gecko-Entwicklungsversion für Android 8+ / ARM64, kein Ersatz-Update für Rocky Speed Browser. Noch kein Store-Release; Geräteprüfung und vollständige Funktionsgleichheit offen. GPL-3.0-only Projektquellen; Mozilla Gecko MPL-2.0 mit integriertem about:license, Quellen und Hinweise: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/gecko-test"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/gecko-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$RUNNER_TEMP/gecko-tag.json"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          r=json.loads((p/"gecko-release.json").read_text())
+          t=json.loads((p/"gecko-tag.json").read_text())
+          assert r["prerelease"] and not r["draft"]
+          assert t["object"]["sha"] == os.environ["GITHUB_SHA"]
+          names={"Rocky-Gecko-TEST.apk","SHA256SUMS.txt","SIGNER-SHA256.txt"}
+          assert {a["name"] for a in r["assets"]} == names
+          for a in r["assets"]:
+              f=pathlib.Path(a["name"])
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              assert a["size"]==f.stat().st_size and a["digest"]=="sha256:"+h
+              print("Verified direct Gecko test prerelease asset:",a["name"],a["digest"])
+          PY

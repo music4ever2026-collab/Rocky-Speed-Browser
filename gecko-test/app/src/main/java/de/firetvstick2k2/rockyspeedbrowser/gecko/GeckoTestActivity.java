@@ -32,13 +32,13 @@ public final class GeckoTestActivity extends Activity {
     private final List<Tab> tabs=new ArrayList<>();
     private Tab active;
     private GeckoView web;
-    private LinearLayout root,chrome;
+    private LinearLayout root,chrome,compactRow;
     private ScrollView home;
-    private EditText address,homeSearch;
-    private Button homeProvider,homeSearchButton;
+    private EditText address;
     private SearchEngine searchEngine=SearchEngine.GOOGLE;
     private TextView status;
-    private Button count,back,forward,reload;
+    private Button count,homeButton,newButton,menuButton,restoreToolbar;
+    private boolean narrowToolbar,toolbarHidden;
     private ProgressBar progress;
     private boolean destroyed,foreground;
     private AlertDialog popupDialog;
@@ -96,12 +96,33 @@ public final class GeckoTestActivity extends Activity {
     private void addButton(LinearLayout row,Button b){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.setMargins(0,0,dp(4),0);row.addView(b,lp);
     }
-    private void addToolbarButton(LinearLayout row,Button b){
-        // Equal shares: text/button minimums must never consume the address field.
-        b.setMinWidth(0);b.setMinimumWidth(0);b.setSingleLine(true);b.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);
-        if(row.getChildCount()>0)lp.setMargins(dp(4),0,0,0);
-        row.addView(b,lp);
+    private Button compactButton(String glyph,String description,Runnable run){
+        Button b=button(glyph,description,run);b.setTextSize(21);b.setTextColor(BLUE);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(0);b.setMinimumHeight(0);
+        b.setPadding(0,0,0,0);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setIncludeFontPadding(false);
+        b.setAutoSizeTextTypeUniformWithConfiguration(14,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        b.setTooltipText(description);return b;
+    }
+    private void addCompact(Button b,boolean last){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));if(!last)lp.rightMargin=dp(3);compactRow.addView(b,lp);
+    }
+    private void reflowToolbar(int width){
+        if(width<=0||address==null||compactRow==null)return;
+        boolean narrow=width-chrome.getPaddingLeft()-chrome.getPaddingRight()<dp(290);
+        if(narrow==narrowToolbar)return;
+        boolean focused=address.hasFocus();String draft=focused?address.getText().toString():null;
+        ((android.view.ViewGroup)address.getParent()).removeView(address);narrowToolbar=narrow;
+        for(Button button:new Button[]{homeButton,newButton,count,menuButton}){
+            LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)button.getLayoutParams();
+            lp.width=narrow?0:dp(48);lp.weight=narrow?1:0;button.setLayoutParams(lp);
+        }
+        if(narrow){
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.bottomMargin=dp(3);chrome.addView(address,0,lp);
+        }else{
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.rightMargin=dp(3);compactRow.addView(address,1,lp);
+        }
+        address.setVisibility(toolbarHidden&&narrow?View.GONE:View.VISIBLE);
+        if(focused&&!toolbarHidden){address.requestFocus();address.setText(draft);address.setSelection(address.length());}
     }
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private void buildUi(){
@@ -114,15 +135,15 @@ public final class GeckoTestActivity extends Activity {
             } else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
-        chrome=new LinearLayout(this);chrome.setOrientation(LinearLayout.VERTICAL);chrome.setPadding(dp(5),dp(4),dp(5),dp(3));
-        TextView heading=new TextView(this);heading.setText("ROCKY GECKO · TEST");heading.setTextColor(WARN);heading.setTextSize(15);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);chrome.addView(heading);
-        // The address bar occupies its own full-width row even on narrow screens.
+        chrome=new LinearLayout(this);chrome.setOrientation(LinearLayout.VERTICAL);chrome.setPadding(dp(8),dp(5),dp(8),dp(4));
+        // Same order as the established Rocky Speed Browser; reflow on extra-narrow screens.
+        compactRow=row();homeButton=compactButton("⌂","Startseite",()->navigate("about:blank"));addCompact(homeButton,false);
         address=new EditText(this);address.setSingleLine(true);address.setSaveEnabled(false);
-        address.setSelectAllOnFocus(true);address.setContentDescription("Webadresse eingeben");
+        address.setSelectAllOnFocus(true);address.setContentDescription("Adresse oder Suche");
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        address.setTextColor(FG);address.setHintTextColor(MUTED);address.setHint("HTTPS-Adresse");
+        address.setTextColor(FG);address.setHintTextColor(MUTED);address.setHint("Adresse oder Suche");
         address.setTextSize(16);address.setPadding(dp(8),0,dp(8),0);address.setBackground(buttonBg());
         address.setOnFocusChangeListener((v,focused)->{
             if(active==null)return;
@@ -130,28 +151,16 @@ public final class GeckoTestActivity extends Activity {
             else address.setText(NavigationPolicy.visibleAddress(active.uri));
         });
         address.setOnEditorActionListener((v,action,event)->{
-            if(action==EditorInfo.IME_ACTION_GO){submit();return true;}return false;
+            if(action==EditorInfo.IME_ACTION_GO||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){submit();return true;}return false;
         });
-        LinearLayout.LayoutParams addressParams=new LinearLayout.LayoutParams(-1,dp(48));
-        addressParams.setMargins(0,dp(4),0,dp(4));chrome.addView(address,addressParams);
-        LinearLayout main=row();
-        addToolbarButton(main,button("⌂","Startseite",()->navigate("about:blank")));
-        addToolbarButton(main,button("↵","Adresse öffnen",this::submit));
-        addToolbarButton(main,button("+","Neuer Tab",this::newTab));
-        count=button("0","Tabs",this::showTabs);addToolbarButton(main,count);
-        chrome.addView(main,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout nav=row();
-        back=button("◀","Zurück",()->{if(active!=null&&active.back)active.session.goBack();});
-        forward=button("▶","Vorwärts",()->{if(active!=null&&active.forward)active.session.goForward();});
-        reload=button("↻","Neu laden oder stoppen",()->{
-            Tab t=active;if(t==null||!t.session.isOpen())return;
-            if(t.loading){t.session.stop();t.loading=false;t.error="Angehalten";refresh(false);}
-            else {t.error="";t.secure=false;t.session.reload();refresh(false);}
-        });
-        addToolbarButton(nav,back);addToolbarButton(nav,forward);addToolbarButton(nav,reload);
-        addToolbarButton(nav,button("☰","Menü",this::showMenu));
-        LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(-1,-2);navParams.topMargin=dp(4);chrome.addView(nav,navParams);
-        status=new TextView(this);status.setTextSize(14);status.setTextColor(MUTED);status.setPadding(dp(4),dp(4),dp(4),dp(4));
+        LinearLayout.LayoutParams addressParams=new LinearLayout.LayoutParams(0,dp(48),1);addressParams.rightMargin=dp(3);
+        compactRow.addView(address,addressParams);
+        newButton=compactButton("+","Neuer Tab",this::newTab);addCompact(newButton,false);
+        count=compactButton("0","Tabs",this::showTabs);addCompact(count,false);
+        menuButton=compactButton("☰","Browser-Menü",()->{});menuButton.setOnClickListener(v->showMenu(menuButton));addCompact(menuButton,true);
+        chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
+        chrome.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)chrome.post(()->reflowToolbar(chrome.getWidth()));});
+        status=new TextView(this);status.setTextSize(12);status.setTextColor(MUTED);status.setPadding(dp(4),dp(2),dp(4),dp(2));
         status.setMaxLines(3);chrome.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));root.addView(chrome);
@@ -160,6 +169,9 @@ public final class GeckoTestActivity extends Activity {
         FrameLayout content=new FrameLayout(this);
         content.addView(web,new FrameLayout.LayoutParams(-1,-1));
         home=buildHome();home.setVisibility(View.GONE);content.addView(home,new FrameLayout.LayoutParams(-1,-1));
+        restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
+        FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
+        restoreParams.setMargins(dp(6),dp(6),dp(8),dp(8));content.addView(restoreToolbar,restoreParams);restoreToolbar.setVisibility(View.GONE);
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);root.requestFocus();root.requestApplyInsets();
     }
@@ -174,36 +186,15 @@ public final class GeckoTestActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         scroll.setSaveEnabled(false);scroll.setSaveFromParentEnabled(false);
         LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER_HORIZONTAL);page.setPadding(dp(20),dp(12),dp(20),dp(20));scroll.addView(page,new ScrollView.LayoutParams(-1,-2));
+        page.setGravity(Gravity.CENTER);page.setPadding(dp(20),dp(12),dp(20),dp(20));scroll.addView(page,new ScrollView.LayoutParams(-1,-2));
         ImageView mascot=new ImageView(this);mascot.setImageResource(R.drawable.gecko_mascot);
         mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);mascot.setContentDescription("Rocky Gecko – blaues Roboter-Maskottchen");
-        page.addView(mascot,new LinearLayout.LayoutParams(dp(190),dp(190)));
+        page.addView(mascot,new LinearLayout.LayoutParams(dp(210),dp(210)));
         page.addView(homeText("ROCKY GECKO",26,BLUE,true));
-        page.addView(homeText("Dein unabhängiger Browser · Gecko TEST",14,MUTED,false));
-        homeSearch=new EditText(this);homeSearch.setSingleLine(true);homeSearch.setSaveEnabled(false);
-        homeSearch.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        homeSearch.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_NORMAL);
-        homeSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        homeSearch.setTextSize(16);homeSearch.setTextColor(FG);homeSearch.setHintTextColor(MUTED);
-        homeSearch.setPadding(dp(12),0,dp(12),0);homeSearch.setBackground(buttonBg());
-        homeSearch.setContentDescription("Suchbegriff eingeben");
-        homeSearch.setOnEditorActionListener((v,action,event)->{
-            if(action==EditorInfo.IME_ACTION_SEARCH){submitSearch();return true;}return false;
-        });
-        addHomeControl(page,homeSearch,dp(52));
-        homeSearchButton=button("Suchen","Websuche ausführen",this::submitSearch);
-        addHomeControl(page,homeSearchButton,dp(48));
-        homeProvider=button("Suchmaschine","Suchmaschine auswählen",this::showSearchProviders);
-        addHomeControl(page,homeProvider,dp(48));updateSearchLabels();
-        addHomeControl(page,button("Google Passwortmanager","Offiziellen Google Passwortmanager öffnen",()->navigate("https://passwords.google.com/")),dp(48));
-        addHomeControl(page,button("Uptodown","Uptodown öffnen",()->navigate("https://en.uptodown.com/")),dp(48));
-        page.addView(homeText("Keine Suchanfrage bis zum Antippen von Suchen.",13,MUTED,false));
+        page.addView(homeText("Web · Streaming · Development",15,MUTED,false));
+        page.addView(homeText("Unabhängige Gecko-Engine · TEST",13,WARN,false));
+        addHomeControl(page,button("Adresse eingeben oder suchen","Adresszeile öffnen",this::focusAddress),dp(48));
         return scroll;
-    }
-    private void updateSearchLabels(){
-        if(homeSearch!=null)homeSearch.setHint("Websuche mit "+searchEngine.label);
-        if(homeSearchButton!=null)homeSearchButton.setText("Mit "+searchEngine.label+" suchen");
-        if(homeProvider!=null)homeProvider.setText("Suchmaschine: "+searchEngine.label);
     }
     private void showSearchProviders(){
         SearchEngine[] engines=SearchEngine.values();
@@ -211,35 +202,54 @@ public final class GeckoTestActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Suchmaschine").setSingleChoiceItems(labels,searchEngine.ordinal(),(dialog,index)->{
             searchEngine=engines[index];
             getSharedPreferences("gecko-browser-settings",MODE_PRIVATE).edit().putString("search-engine",searchEngine.name()).apply();
-            updateSearchLabels();dialog.dismiss();
+            dialog.dismiss();
         }).setNegativeButton("Schließen",null).show();
     }
-    private void submitSearch(){
-        if(active==null||!isHome(active))return;
-        String uri=searchEngine.searchUri(homeSearch.getText().toString());
-        if(uri==null){toast("Bitte einen gültigen Suchbegriff eingeben.");return;}
-        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(homeSearch.getWindowToken(),0);
-        homeSearch.setText("");root.requestFocus();navigate(uri);
+    private void focusAddress(){
+        showToolbar();address.requestFocus();
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);
+    }
+    private void showToolbar(){
+        toolbarHidden=false;compactRow.setVisibility(View.VISIBLE);address.setVisibility(View.VISIBLE);restoreToolbar.setVisibility(View.GONE);
+        chrome.setPadding(dp(8),dp(5),dp(8),dp(4));
+    }
+    private void hideToolbar(){
+        if(active==null||NavigationPolicy.https(active.uri)==null)return;
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+        if(address.hasFocus())root.requestFocus();
+        toolbarHidden=true;compactRow.setVisibility(View.GONE);if(narrowToolbar)address.setVisibility(View.GONE);
+        restoreToolbar.setVisibility(View.VISIBLE);
+        chrome.setPadding(dp(8),0,dp(8),0);
+        toast("Leiste über ⌃ oder Android-Zurück einblenden.");
+    }
+    private void reloadPage(){
+        Tab t=active;if(t==null||!t.session.isOpen())return;
+        if(t.loading){t.session.stop();t.loading=false;t.error="Angehalten";refresh(false);}
+        else {t.error="";t.secure=false;t.session.reload();refresh(false);}
+    }
+    private void historyPage(boolean forward){
+        Tab t=active;if(t==null||!t.session.isOpen())return;
+        if(forward&&t.forward)t.session.goForward();else if(!forward&&t.back)t.session.goBack();
     }
     private boolean isHome(Tab t){return t!=null&&t.opener==null&&"about:blank".equals(t.uri)&&!t.loading&&t.error.isEmpty();}
     private void showContent(Tab t){
         boolean start=isHome(t);
-        if(home!=null){home.setVisibility(start?View.VISIBLE:View.GONE);web.setVisibility(start?View.INVISIBLE:View.VISIBLE);}
+        if(home!=null){if(start&&toolbarHidden)showToolbar();home.setVisibility(start?View.VISIBLE:View.GONE);web.setVisibility(start?View.INVISIBLE:View.VISIBLE);}
     }
     private boolean live(Tab t){return !destroyed&&tabs.contains(t);}
     private void toast(String msg){if(!destroyed)Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     private void submit(){
         if(active==null)return;
-        if(!address.hasFocus()&&"about:blank".equals(active.uri)){address.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);return;}
-        String uri=NavigationPolicy.typed(address.hasFocus()?address.getText().toString():active.uri);
-        if(uri==null){toast("Nur gültige HTTPS-Adressen eingeben.");return;}
+        if(!address.hasFocus()){focusAddress();return;}
+        String uri=NavigationPolicy.addressInput(address.getText().toString(),searchEngine);
+        if(uri==null){toast("Gültige HTTPS-Adresse oder Suchbegriff eingeben.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         root.requestFocus();navigate(uri);
     }
     private void navigate(String uri){
         Tab t=active;
         if(t==null||!t.session.isOpen()||!NavigationPolicy.allowed(uri))return;
-        if(address.hasFocus()||homeSearch.hasFocus())root.requestFocus();
+        if(address.hasFocus())root.requestFocus();
         t.error="";t.loading=true;t.secure=false;t.progress=0;t.securityOrigin="";
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
@@ -257,7 +267,7 @@ public final class GeckoTestActivity extends Activity {
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
         if(web.getSession()!=null&&web.getSession()!=t.session)web.releaseSession();
-        attachSelected(t);if(address.hasFocus()||homeSearch.hasFocus())root.requestFocus();homeSearch.setText("");refresh(true);
+        attachSelected(t);if(address.hasFocus())root.requestFocus();showToolbar();refresh(true);
     }
     private void attachSelected(Tab t){
         if(!live(t)||active!=t||!t.session.isOpen())return;
@@ -283,14 +293,16 @@ public final class GeckoTestActivity extends Activity {
         // A navigation callback must not overwrite an address the user is typing.
         if(updateAddress&&!address.hasFocus())address.setText(NavigationPolicy.visibleAddress(t.uri));
         showContent(t);
-        back.setEnabled(t.back);forward.setEnabled(t.forward);
-        reload.setText(t.loading?"■":"↻");
+        count.setContentDescription(tabs.size()+" offene Tabs – auswählen oder schließen");
         progress.setProgress(t.progress);progress.setVisibility(t.loading?View.VISIBLE:View.GONE);
         String host=NavigationPolicy.displayHost(t.uri);
         boolean verified=t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin);
         String msg=!t.error.isEmpty()?t.error:t.loading?"Lädt …":verified?"TLS bestätigt":NavigationPolicy.https(t.uri)!=null?"TLS nicht bestätigt":"Bereit";
         status.setText(host+" · "+msg);
-        status.setTextColor(verified&&t.error.isEmpty()?BLUE:(!t.error.isEmpty()?WARN:MUTED));
+        status.setTextColor(verified&&t.error.isEmpty()?BLUE:(!t.error.isEmpty()||(!verified&&NavigationPolicy.https(t.uri)!=null)?WARN:MUTED));
+        // Keep errors and nonconfirmed HTTPS status visible even in expanded page view.
+        status.setVisibility(t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
+        address.setContentDescription(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche");
     }
     private void configure(Tab t){
         t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
@@ -397,10 +409,11 @@ public final class GeckoTestActivity extends Activity {
         if(tabs.isEmpty())return;
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);list.setPadding(dp(12),dp(4),dp(12),dp(4));
         ScrollView scroll=new ScrollView(this);scroll.addView(list);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Gecko-Tabs").setView(scroll).setNegativeButton("Schließen",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Tabs").setView(scroll).setNeutralButton("Alle Tabs schließen",(d,i)->confirmCloseAllTabs()).setNegativeButton("Schließen",null).create();
         int index=0;
         for(Tab t:new ArrayList<>(tabs)){
-            String tabLabel=(t==active?"● ":"")+(++index)+". "+(isHome(t)?"Startseite":NavigationPolicy.displayHost(t.uri));
+            java.net.URI u=NavigationPolicy.https(t.uri);String label=u==null?(isHome(t)?"Startseite":"Lokale Seite"):u.getHost();
+            String tabLabel=(t==active?"● ":"")+(++index)+". "+label;
             LinearLayout row=row();Button open=button(tabLabel,"Tab auswählen",()->{dialog.dismiss();if(live(t))select(t);});
             open.setEllipsize(TextUtils.TruncateAt.END);open.setSingleLine(true);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
             addButton(row,button("×","Tab schließen",()->{dialog.dismiss();close(t);}));
@@ -408,25 +421,48 @@ public final class GeckoTestActivity extends Activity {
         }
         dialog.show();
     }
-    private void showMenu(){
-        String[] entries={"Google Passwortmanager","Uptodown öffnen","Suchmaschine: "+searchEngine.label,"Über diese Testversion","Gecko-Lizenzen (lokal)","Gecko-Buildinformationen (lokal)","Tab schließen"};
-        new AlertDialog.Builder(this).setTitle("Rocky Gecko TEST").setItems(entries,(d,i)->{
-            // Official Google page, opened only by the explicit menu selection.
-            // No native credential UI, password extraction, import or storage.
-            if(i==0)navigate("https://passwords.google.com/");
-            else if(i==1)navigate("https://en.uptodown.com/");
-            else if(i==2)showSearchProviders();
-            else if(i==3)new AlertDialog.Builder(this).setTitle("Gecko 162.0.2 – Test")
-                .setMessage("Separat installierbarer ARM64-Prototyp mit Mozilla GeckoView. Nur HTTPS. Keine Verbindung zu Chrome, Rocky-WebView-Daten oder Android-Konten. Kein eigener Passwortspeicher oder Passwortimport. Google-Anmeldung auf Uptodown wurde im ersten Gerätetest bestätigt. Andere Dienste sind noch offen. Google Passwortmanager öffnet die offizielle Webseite; Google entscheidet über Anmeldung und Entsperrung. Noch kein Ersatz für den regulären Browser.\n\nGecko MPL 2.0, exakter Quellstand:\nhttps://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45\nEigener Rocky-Code GPL-3.0-only.")
-                .setPositiveButton("OK",null).show();
-            else if(i==4)navigate("about:license");
-            else if(i==5)navigate("about:buildconfig");
-            else if(active!=null)close(active);
-        }).show();
+    private void confirmCloseAllTabs(){
+        new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Lokale Website-Daten werden dabei nicht gelöscht.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
+                if(popupDialog!=null)popupDialog.dismiss();
+                if(web.getSession()!=null)web.releaseSession();
+                for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
+                active=null;newTab();
+            }).show();
+    }
+    private void menuAction(PopupMenu m,String title,boolean enabled,Runnable run){
+        m.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{run.run();return true;});
+    }
+    private void showMenu(View anchor){
+        Tab t=active;boolean opened=t!=null&&t.session.isOpen();
+        PopupMenu m=new PopupMenu(this,anchor);
+        menuAction(m,"Adresse eingeben / suchen",true,this::focusAddress);
+        menuAction(m,"Zurück",opened&&t.back,()->historyPage(false));
+        menuAction(m,"Vorwärts",opened&&t.forward,()->historyPage(true));
+        menuAction(m,opened&&t.loading?"Stopp":"Neu laden",opened,this::reloadPage);
+        menuAction(m,"Google Passwortmanager",opened,()->navigate("https://passwords.google.com/"));
+        menuAction(m,"Uptodown öffnen",opened,()->navigate("https://en.uptodown.com/"));
+        menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
+        menuAction(m,"Einstellungen",true,this::showSettings);
+        menuAction(m,"Über Rocky Gecko",true,this::showAbout);
+        m.show();
+    }
+    private void showSettings(){
+        new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
+            .setItems(new String[]{"Suchmaschine: "+searchEngine.label},(d,i)->showSearchProviders())
+            .setNegativeButton("Schließen",null).show();
+    }
+    private void showAbout(){
+        new AlertDialog.Builder(this).setTitle("Rocky Gecko TEST")
+            .setMessage("Gecko 162.0.2 · separat installierbarer ARM64-Testbrowser. Nur HTTPS. Google-Anmeldung bei Uptodown und Zugriff auf den offiziellen Google Passwortmanager am Gerät bestätigt. Kein eigener Passwortspeicher oder Passwortimport. Weitere Funktionen werden unabhängig vom Rocky Speed Browser aufgebaut.\n\nGecko MPL 2.0, exakter Quellstand:\nhttps://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45\nEigener Rocky-Code GPL-3.0-only.")
+            .setNeutralButton("Buildinfo",(d,i)->navigate("about:buildconfig"))
+            .setNegativeButton("Lizenzen",(d,i)->navigate("about:license"))
+            .setPositiveButton("OK",null).show();
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);}
     @Override protected void onPause(){foreground=false;if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
+        if(toolbarHidden){showToolbar();return;}
         if(active!=null&&active.back){active.session.goBack();return;}
         if(active!=null&&active.opener!=null){close(active);return;}
         super.onBackPressed();
