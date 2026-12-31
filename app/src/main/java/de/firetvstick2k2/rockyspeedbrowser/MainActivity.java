@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
     private long dataGeneration;
     private AlertDialog dataDialog;
     private BrowserSessionStore sessionStore;
-    private String domScript="";
+    private String domScript="",desktopViewportScript="";
     private View customView;
     private Button pipButton;
     private boolean pipRequested,pipSession;
@@ -100,6 +100,7 @@ public final class MainActivity extends Activity {
         boolean desktopReload;
         boolean desktop,loading,finished,failed,pendingRestore,autofillNavPending,autofillBlocked;
         androidx.webkit.UserAgentMetadata originalUaMetadata;
+        androidx.webkit.ScriptHandler desktopViewportHandler;
         int progress;
         final ArrayDeque<String> console=new ArrayDeque<>();
         final MediaCompatibility mediaCompatibility=new MediaCompatibility();
@@ -117,6 +118,10 @@ public final class MainActivity extends Activity {
         try(InputStream in=getAssets().open("read-dom.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>64*1024)throw new IllegalStateException("DOM script limit");}
             domScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
+        }catch(Exception ignored){}
+        try(InputStream in=getAssets().open("desktop-viewport.js"); ByteArrayOutputStream b=new ByteArrayOutputStream()){
+            byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){b.write(buf,0,n);if(b.size()>8192)throw new IllegalStateException("Viewport script limit");}
+            desktopViewportScript=new String(b.toByteArray(),StandardCharsets.UTF_8);
         }catch(Exception ignored){}
         createUi();
         Intent launch=getIntent();boolean external=state==null&&launch!=null&&Intent.ACTION_VIEW.equals(launch.getAction())&&BrowserPolicy.webUri(launch.getDataString())!=null;
@@ -730,7 +735,7 @@ public final class MainActivity extends Activity {
         if(t.web!=null)persistNormalCookies();
         suspendAutofill(t,true);cancelReconnect(t);t.reconnect.setEnabled(false);t.reconnect.resetForUserNavigation();t.mediaCompatibility.disable();
         if(t.web==null)return;WebView w=t.web;t.web=null;t.epoch++;t.console.clear();
-        t.originalUaMetadata=null;
+        t.originalUaMetadata=null;t.desktopViewportHandler=null;
         detach(w);w.stopLoading();w.setWebViewClient(new WebViewClient());w.setWebChromeClient(null);w.destroy();
     }
     private static void detach(View v){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);}
@@ -907,7 +912,7 @@ public final class MainActivity extends Activity {
                 if(q.isForMainFrame()){t.autofillBlocked=true;suspendAutofill(t,true);if(t==active())updateStatus("HTTP "+code,true);}
             }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
-                if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
+                if(live(t,v)){if(t==active())cancelSystemAutofill();cancelReconnect(t);t.reconnect.setEnabled(false);t.mediaCompatibility.disable();t.web=null;t.desktopViewportHandler=null;t.originalUaMetadata=null;t.epoch++;t.finished=false;t.loading=false;t.failed=true;t.console.clear();
                     if(t==active()){hideCustom();cancelSource();cancelFile();}
                     else t.pendingRestore=BrowserPolicy.webUri(t.url)!=null;
                     detach(v);v.destroy();
@@ -1177,11 +1182,12 @@ public final class MainActivity extends Activity {
         if(hints&&t.desktop&&t.originalUaMetadata==null){
             try{t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);}catch(RuntimeException ignored){}
         }
-        // Use the real native compositor and wide viewport instead of scaling a
-        // multi-megapixel Android view. Page viewport/min/max scale may prevail.
+        // Keep real-sized compositor and let Chromium fit the CSS viewport.
+        // WebView has no public equivalent to Chrome's ignore-meta-viewport preference.
         settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);
+        boolean earlyViewport=configureDesktopViewport(t,web);
         int width=webHost!=null&&webHost.getWidth()>0?webHost.getWidth():getResources().getDisplayMetrics().widthPixels;
-        web.setInitialScale(t.desktop?DesktopFrame.initialScalePercent(width,getResources().getDisplayMetrics().density):0);
+        web.setInitialScale(t.desktop&&!earlyViewport?DesktopFrame.initialScalePercent(width,getResources().getDisplayMetrics().density):0);
         String original=WebSettings.getDefaultUserAgent(this);
         settings.setUserAgentString(t.desktop?DesktopPresentation.desktopUserAgent(original):original);
         if(hints&&t.originalUaMetadata!=null){
@@ -1190,6 +1196,19 @@ public final class MainActivity extends Activity {
                 else {androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings,t.originalUaMetadata);t.originalUaMetadata=null;}
             }catch(RuntimeException ignored){}
         }
+    }
+    private boolean configureDesktopViewport(Tab t,WebView web){
+        // Register only for subsequent documents when desktop mode is explicitly on.
+        // No JavaScript bridge, no network fetch and no changes to security settings.
+        if(t.desktopViewportHandler!=null){
+            try{t.desktopViewportHandler.remove();}catch(RuntimeException ignored){}
+            t.desktopViewportHandler=null;
+        }
+        if(!t.desktop||desktopViewportScript.isEmpty()||!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))return false;
+        try{
+            t.desktopViewportHandler=androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,desktopViewportScript,java.util.Collections.singleton("*"));
+            return true;
+        }catch(RuntimeException ignored){return false;}
     }
     private void finishDesktopReload(Tab t,WebView web){
         if(t!=null&&web!=null&&t.desktopReload&&t.web==web){
@@ -1209,7 +1228,7 @@ public final class MainActivity extends Activity {
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         applyDesktopPresentation(t,web);updateWebFrame(t);web.reload();
         root.postDelayed(()->{if(live(t,web)&&generation==t.desktopReloadGeneration)finishDesktopReload(t,web);},15000);
-        toast("Desktop-Modus: "+(t.desktop?"EIN":"AUS"));
+        toast("Desktop-Modus: "+(t.desktop?(t.desktopViewportHandler!=null?"EIN":"EIN (WebView begrenzt)"):"AUS"));
     }
     private void bookmark(){
         Tab t=active();if(t==null||BrowserPolicy.webUri(t.url)==null)return;

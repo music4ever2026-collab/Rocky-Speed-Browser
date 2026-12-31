@@ -43,6 +43,7 @@ jobs:
       - name: Verify bounded local DOM serializer (mock document)
         run: |
           node tools/test_dom_snapshot.js
+          node tools/test_desktop_viewport.js
       - name: Verify unit test report
         run: |
           python3 - <<'PY'
