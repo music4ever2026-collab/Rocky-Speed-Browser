@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private final ThreadPoolExecutor sourceExecutor=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1));
     private Future<?> sourceJob;
     private long sourceGeneration;
+    private long webContextGeneration;
     private int selected=-1, nextId=1;
     private long tabAccessClock;
     private FrameLayout root, webHost;
@@ -686,6 +687,7 @@ public final class MainActivity extends Activity {
     private void switchTab(int index,boolean loadPending){
         dismissAddressSuggestions();
         if(index<0||index>=tabs.size())return;
+        ++webContextGeneration;
         if(pullHost!=null)pullHost.cancelGesture();
         hideCustom();showToolbar();cancelSource();cancelFile();closeFind();
         Tab old=active();cancelReconnect(old);suspendAutofill(old,true);if(old!=null&&old.web!=null)old.web.onPause();
@@ -927,15 +929,65 @@ public final class MainActivity extends Activity {
                 findCount.setText(count>0?(ordinal+1)+"/"+count:"0");
         });
         w.setDownloadListener((url,ua,disposition,mime,size)->{if(t==active()&&live(t,w))confirmDownload(url,disposition,mime,size);});
-        w.setOnLongClickListener(v->{
-            WebView.HitTestResult hit=w.getHitTestResult();
-            if(hit==null||(hit.getType()!=WebView.HitTestResult.SRC_ANCHOR_TYPE&&hit.getType()!=WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE))return false;
-            String url=hit.getExtra();if(BrowserPolicy.webUri(url)==null)return false;
-            new AlertDialog.Builder(this).setTitle("Link").setItems(new String[]{"In neuem Tab öffnen","Link kopieren"},(d,which)->{
-                if(which==0){if(tabs.size()<BrowserPolicy.MAX_TABS){addTab(true);navigate(url);}else toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");}else copy(url);
-            }).show();return true;
-        });
+        w.setOnLongClickListener(v->handleWebLongPress(t,w));
         return w;
+    }
+    /** Native WebView hit testing only. Linked images have independent href/src values. */
+    private boolean handleWebLongPress(Tab t,WebView w){
+        long request=++webContextGeneration;
+        if(!foreground||clearingData||customView!=null||t!=active()||!live(t,w))return false;
+        WebView.HitTestResult hit=w.getHitTestResult();
+        if(hit==null)return false;
+        int type=hit.getType();
+        if(type!=WebView.HitTestResult.SRC_ANCHOR_TYPE&&type!=WebView.HitTestResult.IMAGE_TYPE&&type!=WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)return false;
+        long epoch=t.epoch;
+        String page=w.getUrl(),extra=hit.getExtra();
+        if(BrowserPolicy.webUri(page)==null)return false;
+        if(type==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE){
+            // getExtra() is not necessarily the anchor destination for a linked image.
+            // Use documented href and src separately; never guess one from the other.
+            android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper(),message->{
+                if(!webContextCurrent(t,w,request,epoch,page))return true;
+                WebView.HitTestResult current=w.getHitTestResult();
+                if(current==null||current.getType()!=type||!java.util.Objects.equals(extra,current.getExtra()))return true;
+                Bundle data=message.getData();
+                showWebContextMenu(t,w,request,epoch,page,WebContextActions.linked(data.getString("url"),data.getString("src")));
+                return true;
+            });
+            w.requestFocusNodeHref(handler.obtainMessage());
+        }else{
+            WebContextActions.Targets targets=type==WebView.HitTestResult.IMAGE_TYPE?WebContextActions.image(extra):WebContextActions.link(extra);
+            showWebContextMenu(t,w,request,epoch,page,targets);
+        }
+        // Known image/link targets only. Ordinary text selection remains with WebView.
+        return true;
+    }
+    private boolean webContextCurrent(Tab t,WebView w,long request,long epoch,String page){
+        return foreground&&!isFinishing()&&!clearingData&&customView==null&&live(t,w)&&t==active()
+            &&webContextGeneration==request&&t.epoch==epoch&&java.util.Objects.equals(page,w.getUrl());
+    }
+    private void showWebContextMenu(Tab t,WebView w,long request,long epoch,String page,WebContextActions.Targets targets){
+        if(!webContextCurrent(t,w,request,epoch,page))return;
+        List<WebContextActions.Action> actions=targets.actions();
+        if(actions.isEmpty()){toast("Nur Bilder und Links mit HTTP(S)-Adresse werden unterstützt.");return;}
+        String[] labels=new String[actions.size()];
+        for(int i=0;i<actions.size();i++)labels[i]=actions.get(i).label;
+        new AlertDialog.Builder(this).setTitle(targets.title()).setItems(labels,(d,which)->{
+            if(!webContextCurrent(t,w,request,epoch,page)||which<0||which>=actions.size())return;
+            WebContextActions.Action action=actions.get(which);
+            switch(action.kind){
+                case OPEN:
+                    if(tabs.size()<BrowserPolicy.MAX_TABS){addTab(true);navigate(action.url);}
+                    else toast("Maximal "+BrowserPolicy.MAX_TABS+" Tabs geöffnet.");
+                    break;
+                case COPY:copy(action.url);break;
+                case DOWNLOAD:
+                    // Same explicit confirmation, filename and destination pipeline as DownloadListener.
+                    // No cookie/referrer/authorization transfer; content type/size are not guessed.
+                    confirmDownload(action.url,null,null,-1);
+                    break;
+            }
+        }).setNegativeButton("Abbrechen",null).show();
     }
     private boolean canEnterPip(Tab t){
         return t!=null&&PictureInPicturePolicy.eligible(getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE),
@@ -1465,7 +1517,7 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){dismissAddressSuggestions();saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
+    @Override protected void onPause(){++webContextGeneration;dismissAddressSuggestions();saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
     @Override protected void onStop(){persistNormalCookies();super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
     @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){dismissAddressSuggestions();super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}

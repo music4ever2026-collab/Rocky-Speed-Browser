@@ -144,3 +144,7 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] Gradle 9.6.0 versions-/checksumgepinnt für F-Droid-Runner; 16 statisch deklarierte Maven-POMs Apache-2.0, siehe [DEPENDENCIES.md](fdroid/DEPENDENCIES.md). Unabhängiger Builder und tatsächlich aufgelöste Artefakte noch nicht verifiziert.
 
 - [x] F-Droid: drei echte neutrale Nutzer-Screenshots (Startseite, Tabs, Menü) für DE/EN Fastlane, 955×2048 JPEG unverändert; tatsächlichen Candidate-Tag mit Screenshots nach CI verifizieren.
+
+## 31.12.2026 – Gedrückthalten-Kontextmenü
+- [x] Normale Links und Bilder: explizite Download-Auswahl neben Öffnen/Kopieren, beide Ziele bei verlinkten Bildern separat. Vorhandener DownloadManager-/SAF-Pfad mit Bestätigung und Kollisionsschutz wiederverwendet; kein zusätzlicher Netzabruf durch das Menü, keine übergebenen Login-Cookies.
+- [ ] Automatischer Dev-CI-Build mit acht neuen Policy-Tests, signierte APK prüfen; echter Android-Test (Bild, Link, verlinktes Bild, Text markieren, Desktopmodus, eigener Downloadordner, privates Fenster) offen. Data-/Blob-Downloads bleiben außerhalb des Pakets.
