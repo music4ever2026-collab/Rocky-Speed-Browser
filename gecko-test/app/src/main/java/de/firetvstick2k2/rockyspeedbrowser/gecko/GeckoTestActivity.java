@@ -955,9 +955,17 @@ public final class GeckoTestActivity extends Activity {
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(16),dp(6),dp(16),dp(16));content.setGravity(Gravity.CENTER_HORIZONTAL);
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        ImageView team=new ImageView(this);team.setImageResource(R.drawable.gecko_team_high_five);
+        ImageView team=new ImageView(this);
+        boolean teamLoaded=false;
+        // An immutable bundled asset keeps its exact approved bytes and path;
+        // no resource-path shortening or network retrieval.
+        try(java.io.InputStream stream=getAssets().open("gecko_team_high_five.webp")){
+            android.graphics.Bitmap artwork=android.graphics.BitmapFactory.decodeStream(stream);
+            if(artwork!=null){team.setImageBitmap(artwork);teamLoaded=true;}
+        }catch(java.io.IOException|RuntimeException ignored){}
+        if(!teamLoaded)team.setImageResource(R.drawable.gecko_mascot);
         team.setAdjustViewBounds(true);team.setMaxHeight(dp(330));team.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        team.setContentDescription("André hält Robo-Rocky und Robo-Gecko auf der Hand beim High Five");
+        team.setContentDescription(teamLoaded?"André hält Robo-Rocky und Robo-Gecko auf der Hand beim High Five":"Rocky Gecko – Maskottchen");
         content.addView(team,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(-1,-2);titleParams.topMargin=dp(12);
         content.addView(homeText("ROCKY GECKO",24,BLUE,true),titleParams);

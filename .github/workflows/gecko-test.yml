@@ -62,9 +62,10 @@ jobs:
               assert hashlib.sha256(apk.read("assets/omni.ja")).hexdigest()=="2f4aba2fc4291ab3b947e71b22dac992232cd7f82dedbfb1a49103d858621405"
               assert all(names.count("lib/arm64-v8a/"+n)==1 for n in ["libxul.so","libmozglue.so"])
               assert {p.split('/')[1] for p in names if p.startswith("lib/") and p.endswith(".so")}=={"arm64-v8a"}
-              portraits=[p for p in names if p.startswith("res/") and p.endswith("/gecko_team_high_five.webp")]
-              assert len(portraits)==1, portraits
-              assert hashlib.sha256(apk.read(portraits[0])).hexdigest()=="502abb676b2aa69af46753bf0dc0ec8bdf7fe454371de30f62c6211dc476f96e"
+              portrait="assets/gecko_team_high_five.webp"
+              assert names.count(portrait)==1, "Missing exact bundled About artwork"
+              assert apk.getinfo(portrait).file_size==144122
+              assert hashlib.sha256(apk.read(portrait)).hexdigest()=="502abb676b2aa69af46753bf0dc0ec8bdf7fe454371de30f62c6211dc476f96e"
           print("Verified approved Gecko About artwork (SHA-256 502abb676b2aa69af46753bf0dc0ec8bdf7fe454371de30f62c6211dc476f96e)")
           print("Verified pinned Gecko omnijar and arm64 native engine")
           PY
