@@ -951,11 +951,40 @@ public final class GeckoTestActivity extends Activity {
         dialog.show();
     }
     private void showAbout(){
-        new AlertDialog.Builder(this).setTitle("Rocky Gecko TEST")
-            .setMessage("Gecko 162.0.2 · separat installierbarer ARM64-Testbrowser. Nur HTTPS. Google-Anmeldung bei Uptodown und Zugriff auf den offiziellen Google Passwortmanager am Gerät bestätigt. Kein eigener Passwortspeicher oder Passwortimport. Weitere Funktionen werden unabhängig vom Rocky Speed Browser aufgebaut.\n\nGecko MPL 2.0, exakter Quellstand:\nhttps://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45\nEigener Rocky-Code GPL-3.0-only.")
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16),dp(6),dp(16),dp(16));content.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        ImageView team=new ImageView(this);team.setImageResource(R.drawable.gecko_team_high_five);
+        team.setAdjustViewBounds(true);team.setMaxHeight(dp(330));team.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        team.setContentDescription("André hält Robo-Rocky und Robo-Gecko auf der Hand beim High Five");
+        content.addView(team,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(-1,-2);titleParams.topMargin=dp(12);
+        content.addView(homeText("ROCKY GECKO",24,BLUE,true),titleParams);
+        String version="TEST";
+        try{android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
+            if(info.versionName!=null)version=info.versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        content.addView(homeText("Version "+version+" · Gecko 162.0.2",14,MUTED,false));
+        content.addView(homeText("André · Robo-Rocky · Robo-Gecko",15,FG,true));
+        TextView info=new TextView(this);info.setTextColor(FG);info.setTextSize(14);info.setPadding(0,dp(14),0,dp(8));
+        info.setText("Separat installierbarer ARM64-Testbrowser. Nur HTTPS.\n\nGoogle-Anmeldung bei Uptodown und Zugriff auf den offiziellen Google Passwortmanager am Gerät bestätigt. Kein eigener Passwortspeicher oder Passwortimport.\n\nEigener Rocky-Code: GPL-3.0-only. Gecko: MPL 2.0 und Drittanbieter-Lizenzen. Entwicklerbild mit Freigabe von André; separate Bildrechte.");
+        content.addView(info,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Über Rocky Gecko").setView(scroll)
             .setNeutralButton("Buildinfo",(d,i)->navigate("about:buildconfig"))
             .setNegativeButton("Lizenzen",(d,i)->navigate("about:license"))
-            .setPositiveButton("OK",null).show();
+            .setPositiveButton("Schließen",null).create();
+        Button source=button("Rocky Gecko – Quellcode","Rocky Gecko Quellcode öffnen",()->{
+            dialog.dismiss();navigate("https://github.com/music4ever2026-collab/Rocky-Speed-Browser/tree/development/gecko-test");
+        });addHomeControl(content,source,dp(48));
+        Button engine=button("Gecko – Quellcode (MPL 2.0)","Exakten Mozilla-Quellstand öffnen",()->{
+            dialog.dismiss();navigate("https://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45");
+        });addHomeControl(content,engine,dp(48));
+        dialog.show();
+        if(dialog.getWindow()!=null){GradientDrawable bg=new GradientDrawable();bg.setColor(PANEL);bg.setCornerRadius(dp(12));dialog.getWindow().setBackgroundDrawable(bg);}
+        for(int which:new int[]{AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE}){
+            Button action=dialog.getButton(which);if(action!=null)action.setTextColor(BLUE);
+        }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
     @Override protected void onPause(){saveTabs();foreground=false;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
