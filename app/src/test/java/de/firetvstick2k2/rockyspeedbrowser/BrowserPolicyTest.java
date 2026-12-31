@@ -88,4 +88,30 @@ public class BrowserPolicyTest {
         }
         assertTrue(BrowserPolicy.safeFilename("x".repeat(120)).length()<=100);
     }
+    @Test public void engineAllowsLongAdRedirectWithoutWideningStoredUrls() {
+        String link="https://www.googleadservices.com/pagead/aclk?tracking="+"x".repeat(12000);
+        assertEquals("www.googleadservices.com",BrowserPolicy.engineNavigationOrigin(link).getHost());
+        assertNull(BrowserPolicy.webUri(link));assertNull(BrowserPolicy.address(link));
+    }
+    @Test public void engineHandlesWebPathAndQueryCharactersThatJavaUriRejects() {
+        for(String url:new String[]{"https://example.org/a{b}?x=1|2","https://example.org/a?tracking=%oops",
+                "https://example.org/a b","https://example.org/a?x=[a]&b=1"}) {
+            assertEquals(url,"example.org",BrowserPolicy.engineNavigationOrigin(url).getHost());
+        }
+    }
+    @Test public void engineRejectsForeignSchemesAndUnsafeAuthority() {
+        for(String bad:new String[]{"intent://example.org/#Intent;scheme=https;end","javascript:alert(1)",
+                "https://","https:///example.org","https://user@example.org/path","https://example.org%40evil.org/",
+                "https://example.org:0","https://example.org:65536","https://example.org\\@evil.org",
+                "https://example .org/","https://example.org/a\nnext","file:///test","content://a/b",
+                "https://example.org/"+"x".repeat(BrowserPolicy.MAX_ENGINE_URL)}) {
+            assertNull(bad.length()>200?"oversized":bad,BrowserPolicy.engineNavigationOrigin(bad));
+        }
+    }
+    @Test public void engineHttpWarningRemainsForLongOrNonstandardPath() {
+        assertTrue(BrowserPolicy.engineNavigationIsHttp("http://192.168.4.1/a?x={1}"));
+        assertTrue(BrowserPolicy.engineNavigationIsHttp("HTTP://example.org/"+"y".repeat(10000)));
+        assertFalse(BrowserPolicy.engineNavigationIsHttp("https://example.org/a?x={1}"));
+        assertFalse(BrowserPolicy.engineNavigationIsHttp("http://user@example.org"));
+    }
 }

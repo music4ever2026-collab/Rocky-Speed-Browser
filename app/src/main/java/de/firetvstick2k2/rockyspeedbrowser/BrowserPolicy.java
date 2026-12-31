@@ -28,6 +28,30 @@ final class BrowserPolicy {
         } catch (Exception e) { return null; }
     }
 
+    // Only for links already offered by the WebView navigation callback, not raw GETs,
+    // address input, downloads, autofill, saved history or external app dispatch.
+    // Chromium owns parsing/canonicalization of the path, query and fragment. Java URI's
+    // narrower grammar and 8 KiB persistence limit must not reject a real browser link.
+    static final int MAX_ENGINE_URL = 128 * 1024;
+    static URI engineNavigationOrigin(String value) {
+        if (value == null || value.length() > MAX_ENGINE_URL
+                || value.chars().anyMatch(ch -> ch < 32 || ch == 127 || ch == '\\')) return null;
+        final int start;
+        if (value.regionMatches(true,0,"https://",0,8)) start=8;
+        else if (value.regionMatches(true,0,"http://",0,7)) start=7;
+        else return null;
+        int end=start;
+        while(end<value.length() && value.charAt(end)!='/' && value.charAt(end)!='?' && value.charAt(end)!='#') end++;
+        if(end==start || end-start>1024) return null;
+        // Only a strictly parsed HTTP(S) authority (host, valid port, no credentials).
+        // Never reconstruct or forward the link; WebView continues the original request.
+        return webUri(value.substring(0,end));
+    }
+    static boolean engineNavigationIsHttp(String value) {
+        URI origin=engineNavigationOrigin(value);
+        return origin!=null && "http".equalsIgnoreCase(origin.getScheme());
+    }
+
     /** User-entered text only. Search is explicit on pressing Go, not on every keystroke. */
     static String address(String text) {return address(text,SearchEngine.GOOGLE);}
     static String address(String text,SearchEngine engine) {

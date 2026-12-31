@@ -2,36 +2,29 @@ package de.firetvstick2k2.rockyspeedbrowser;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class DesktopFrameTest {
-    @Test public void reported384CssPixelsBecome1280VirtualDp(){
-        DesktopFrame f=DesktopFrame.fit(960,1650,2.5f);
-        assertEquals(3200,f.width);assertEquals(1280,Math.round(f.width/2.5f));assertEquals(.3f,f.scale,.00001f);
-        assertTrue(f.height*f.scale>=1650f-.01f);assertEquals(960f,f.width*f.scale,.01f);
+    @Test public void phoneUsesNativePixelScaleHint(){
+        assertEquals(75,DesktopFrame.initialScalePercent(960,2.5f));
+        assertEquals(84,DesktopFrame.initialScalePercent(1080,3f));
+        assertEquals(113,DesktopFrame.initialScalePercent(1440,3.5f));
     }
-    @Test public void landscapeUsesUniformScaleAndFitsBothAxes(){
-        DesktopFrame f=DesktopFrame.fit(1800,780,2.5f);
-        assertEquals(3200,f.width);assertEquals(1800f,f.width*f.scale,.01f);
-        assertTrue(f.height*f.scale>=780f-.01f);assertTrue(f.height*f.scale<781f);
+    @Test public void landscapeUsesLargerNativeScaleHint(){
+        assertEquals(141,DesktopFrame.initialScalePercent(1800,2.5f));
     }
-    @Test public void alreadyWideTabletDoesNotScaleUpOrDown(){
-        DesktopFrame f=DesktopFrame.fit(2560,1500,2f);
-        assertEquals(2560,f.width);assertEquals(1500,f.height);assertEquals(1f,f.scale,0f);
-        DesktopFrame wider=DesktopFrame.fit(3000,1500,2f);assertEquals(3000,wider.width);assertEquals(1f,wider.scale,0f);
+    @Test public void alreadyWideTabletUsesDefaultNativeScale(){
+        assertEquals(0,DesktopFrame.initialScalePercent(2560,2f));
+        assertEquals(0,DesktopFrame.initialScalePercent(3000,2f));
     }
-    @Test public void veryNarrowOrDenseDisplayIsBounded(){
-        for(int[] wh:new int[][]{{400,3000},{1440,3000},{1080,2400},{200,4000}}){
-            DesktopFrame f=DesktopFrame.fit(wh[0],wh[1],4f);
-            assertTrue(f.width>=wh[0]);assertTrue(f.width<=DesktopFrame.MAX_EDGE);
-            assertTrue(f.height<=DesktopFrame.MAX_EDGE);
-            assertTrue((long)f.width*f.height<=DesktopFrame.MAX_AREA);
-            assertTrue(f.scale>0f&&f.scale<=1f);
-            assertEquals(wh[0],f.width*f.scale,.01f);
-        }
+    @Test public void narrowAndVeryDenseWindowsRemainBounded(){
+        assertEquals(10,DesktopFrame.initialScalePercent(80,4f));
+        assertEquals(500,DesktopFrame.initialScalePercent(8000,10f));
     }
-    @Test public void hostNotLaidOutYetIsDeferred(){
-        assertNull(DesktopFrame.fit(0,600,2f));assertNull(DesktopFrame.fit(600,0,2f));
+    @Test public void unknownOrInvalidDimensionsUseEngineDefault(){
+        assertEquals(0,DesktopFrame.initialScalePercent(0,2f));
+        assertEquals(0,DesktopFrame.initialScalePercent(1000,Float.NaN));
+        assertEquals(0,DesktopFrame.initialScalePercent(1000,0f));
     }
-    @Test public void invalidDensityOrVeryLargeHostLeavesNativeDimensions(){
-        DesktopFrame f=DesktopFrame.fit(1000,2000,Float.NaN);assertEquals(1f,f.scale,0f);
-        f=DesktopFrame.fit(9000,9000,8f);assertEquals(9000,f.width);assertEquals(9000,f.height);assertEquals(1f,f.scale,0f);
+    @Test public void noDensityDoubleMultiplication(){
+        assertEquals(75,DesktopFrame.initialScalePercent(960,2f));
+        assertEquals(75,DesktopFrame.initialScalePercent(960,4f));
     }
 }

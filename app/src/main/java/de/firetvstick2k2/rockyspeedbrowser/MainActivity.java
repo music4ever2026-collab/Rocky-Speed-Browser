@@ -860,7 +860,7 @@ public final class MainActivity extends Activity {
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
                 if(live(t,v)&&req.isForMainFrame()){cancelReconnect(t);checkMediaOrigin(t,req.getUrl().toString());}
-                if(BrowserPolicy.webUri(req.getUrl().toString())==null){
+                if(BrowserPolicy.engineNavigationOrigin(req.getUrl().toString())==null){
                     if(req.isForMainFrame()&&t==active()&&live(t,v)&&foreground){
                         String alternative=WebLinkFallback.httpsAlternative(req.getUrl().toString());
                         if(alternative!=null&&(req.hasGesture()||req.isRedirect()))offerExternalWeb(t,v,alternative);
@@ -1075,11 +1075,11 @@ public final class MainActivity extends Activity {
     private void refresh(){
         Tab t=active();if(t==null)return;
         progress.setVisibility(t.loading?View.VISIBLE:View.GONE);progress.setProgress(t.progress);
-        String msg=t.failed?"Seite nicht vollständig geladen":t.loading?"Lädt …":BrowserPolicy.webUri(t.url)==null?"Bereit":BrowserPolicy.isHttp(t.url)?"HTTP · unverschlüsselt":"HTTPS";
-        updateStatus(msg,t.failed||BrowserPolicy.isHttp(t.url));refreshTabs();syncAutofill();
+        String msg=t.failed?"Seite nicht vollständig geladen":t.loading?"Lädt …":BrowserPolicy.engineNavigationOrigin(t.url)==null?"Bereit":BrowserPolicy.engineNavigationIsHttp(t.url)?"HTTP · unverschlüsselt":"HTTPS";
+        updateStatus(msg,t.failed||BrowserPolicy.engineNavigationIsHttp(t.url));refreshTabs();syncAutofill();
     }
     private void updateStatus(String msg,boolean warning){
-        Tab t=active();boolean http=t!=null&&BrowserPolicy.isHttp(t.url);
+        Tab t=active();boolean http=t!=null&&BrowserPolicy.engineNavigationIsHttp(t.url);
         if(t!=null&&!t.reconnectNotice.isEmpty()){msg=t.reconnectNotice+" — "+msg;warning=true;}
         BrowserChromeStatus info=BrowserChromeStatus.of(msg,warning,http,t!=null&&t.mediaCompatibility.isEnabled());
         status.setText(info.text);status.setTextColor(info.warning?WARN:MUTED);
@@ -1158,23 +1158,16 @@ public final class MainActivity extends Activity {
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,t.url);
         startActivity(Intent.createChooser(send,"Adresse teilen"));
     }
-    /** A real, wider WebView layout fitted into the ordinary phone content area.
-     * Android transforms touch input together with the view; the browser chrome is never scaled.
-     */
+    /** Always keep the WebView at the real host size. Chromium owns page zoom and
+     * rasterization; no huge hardware canvas or Android View transform in desktop mode. */
     private void updateWebFrame(Tab t){
         if(t==null||t.web==null||t!=active()||webHost==null||customView!=null||t.web.getParent()!=webHost)return;
         WebView w=t.web;
-        int targetWidth=-1,targetHeight=-1;float scale=1f;
-        if(t.desktop){
-            DesktopFrame frame=DesktopFrame.fit(webHost.getWidth(),webHost.getHeight(),getResources().getDisplayMetrics().density);
-            if(frame!=null&&frame.scale<1f){targetWidth=frame.width;targetHeight=frame.height;scale=frame.scale;}
-        }
         ViewGroup.LayoutParams current=w.getLayoutParams();
-        if(current==null||current.width!=targetWidth||current.height!=targetHeight)
-            w.setLayoutParams(new FrameLayout.LayoutParams(targetWidth,targetHeight,Gravity.TOP|Gravity.LEFT));
-        w.setPivotX(0f);w.setPivotY(0f);
-        if(w.getScaleX()!=scale)w.setScaleX(scale);
-        if(w.getScaleY()!=scale)w.setScaleY(scale);
+        if(current==null||current.width!=-1||current.height!=-1)
+            w.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
+        if(w.getScaleX()!=1f)w.setScaleX(1f);
+        if(w.getScaleY()!=1f)w.setScaleY(1f);
     }
     private void applyDesktopPresentation(Tab t,WebView web){
         WebSettings settings=web.getSettings();
@@ -1184,9 +1177,11 @@ public final class MainActivity extends Activity {
         if(hints&&t.desktop&&t.originalUaMetadata==null){
             try{t.originalUaMetadata=androidx.webkit.WebSettingsCompat.getUserAgentMetadata(settings);}catch(RuntimeException ignored){}
         }
-        // Android documents that false forces the CSS layout width to the actual WebView control.
-        // In desktop mode the control is laid out at a virtual PC width, independently of page meta tags.
-        settings.setUseWideViewPort(!t.desktop);settings.setLoadWithOverviewMode(!t.desktop);web.setInitialScale(0);
+        // Use the real native compositor and wide viewport instead of scaling a
+        // multi-megapixel Android view. Page viewport/min/max scale may prevail.
+        settings.setUseWideViewPort(true);settings.setLoadWithOverviewMode(true);
+        int width=webHost!=null&&webHost.getWidth()>0?webHost.getWidth():getResources().getDisplayMetrics().widthPixels;
+        web.setInitialScale(t.desktop?DesktopFrame.initialScalePercent(width,getResources().getDisplayMetrics().density):0);
         String original=WebSettings.getDefaultUserAgent(this);
         settings.setUserAgentString(t.desktop?DesktopPresentation.desktopUserAgent(original):original);
         if(hints&&t.originalUaMetadata!=null){
@@ -1317,7 +1312,7 @@ public final class MainActivity extends Activity {
         if(t!=active()||t.web==null)return;
         final WebView w=t.web;final long epoch=t.epoch;
         final String base=t.url+"\n\nTitel: "+t.title+"\n\nModus: "+(t.desktop?"Desktop":"Mobil")+"\n\nUser-Agent: "+w.getSettings().getUserAgentString()+"\n\nNative WebView-Breite: "+Math.round(w.getWidth()/getResources().getDisplayMetrics().density)+" dp\nAnsichtsmaßstab: "+String.format(java.util.Locale.ROOT,"%.2f",w.getScaleX());
-        final String hint="WebView · "+(BrowserPolicy.isHttp(t.url)?"HTTP unverschlüsselt":"HTTPS");
+        final String hint="WebView · "+(BrowserPolicy.engineNavigationIsHttp(t.url)?"HTTP unverschlüsselt":"HTTPS");
         if(!t.finished){showText("Seiteninfo",base,hint,false);return;}
         w.evaluateJavascript("(function(){return {layout:document.documentElement.clientWidth,inner:window.innerWidth,screen:screen.width,scale:window.visualViewport?window.visualViewport.scale:null,wide:matchMedia('(min-width: 1024px)').matches};})()",raw->{
             if(!foreground||!live(t,w)||t!=active()||epoch!=t.epoch)return;
