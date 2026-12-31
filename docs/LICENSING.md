@@ -23,7 +23,7 @@ Für F-Droid ist daher `NonFreeAssets` (Non-Free Assets) als Anti-Feature vorzus
 
 ## Vorbereitung weiterer Vertriebskanäle (offen)
 
-- Uptodown: Entwickler hat Version 0.1.26 am 30.12.2026 eingereicht; redaktionelle Prüfung läuft. Noch keine bestätigte Veröffentlichung.
+- Uptodown: 0.1.26 am 31.12.2026 veröffentlicht. Signierte 0.1.37 als Update-Kandidat mit entsprechender Quelle unter `rocky-speed-browser-build-37-1`; noch keine Einreichung/Freigabe bestätigt.
 - F-Droid: vollständige Abhängigkeits-/Lizenz- und Buildprüfung (inklusive transitiver AndroidX-Artefakte, SDK/AGP-Verfügbarkeit und reproduzierbarer Versionierung), separate Bildfreigabe dokumentiert; NonFreeAssets-Kennzeichnung, Metadaten, kompatibler signatur-/update-sicherer Vertriebsweg. Die GPL allein garantiert keine Aufnahme.
 - Für jedes künftig veröffentlichte Binärpaket müssen vollständiger entsprechender Quellcode, Lizenztext und Drittanbieterhinweise verfügbar bleiben. Kein Zugriff auf private Signierschlüssel, keine Änderung der App-ID oder Signatur.
 
