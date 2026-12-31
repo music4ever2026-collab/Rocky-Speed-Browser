@@ -2,6 +2,7 @@ package de.firetvstick2k2.rockyspeedbrowser.gecko;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -84,6 +85,10 @@ public final class GeckoTestActivity extends Activity {
 
     @Override public void onCreate(Bundle ignored) {
         super.onCreate(ignored);
+        Intent incoming=getIntent();
+        String external=externalLink(incoming);
+        // Never retain an incoming URL or replay its extras on activity recreation.
+        clearIncomingIntent();
         lists=new GeckoLists(this);downloads=new GeckoDownloads(this);
         browserSettings=getSharedPreferences(SETTINGS,MODE_PRIVATE);
         searchEngine=SearchEngine.fromId(readString("search-engine","GOOGLE"));
@@ -111,7 +116,10 @@ public final class GeckoTestActivity extends Activity {
                 runtime=GeckoRuntime.create(getApplicationContext(),settings);
                 runtime.notifyTelemetryPrefChanged(false);
             }
-            if(!restoreSavedTabs())newTab();
+            boolean restored=restoreSavedTabs(external==null);
+            if(external!=null)openExternal(incoming,external);
+            else if(!restored)newTab();
+            if(external==null&&isWebIntent(incoming))toast("Nur gültige HTTPS-Weblinks werden geöffnet.");
         } catch (RuntimeException | LinkageError e) {
             status.setTextColor(WARN);
             status.setText("Gecko konnte nicht gestartet werden. Test-App schließen.");
@@ -123,7 +131,7 @@ public final class GeckoTestActivity extends Activity {
     private boolean readBoolean(String key,boolean fallback){
         try{return browserSettings.getBoolean(key,fallback);}catch(ClassCastException e){return fallback;}
     }
-    private boolean restoreSavedTabs(){
+    private boolean restoreSavedTabs(boolean activateSaved){
         if(!restoreTabsEnabled)return false;
         GeckoTabState.Snapshot state=GeckoTabState.decode(lastTabState);
         if(state.pages.isEmpty())return false;
@@ -133,6 +141,7 @@ public final class GeckoTestActivity extends Activity {
         }
         // Only the selected tab is opened and loaded; the others have no active
         // engine session until the user actually selects them.
+        if(!activateSaved&&tabs.size()<MAX_TABS)return true;
         select(tabs.get(state.selected));
         return active!=null;
     }
@@ -381,12 +390,34 @@ public final class GeckoTestActivity extends Activity {
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
     }
-    private void newTab(){
-        if(runtime==null||destroyed)return;
+    private void newTab(){newTab("about:blank");}
+    private void newTab(String initialUri){
+        if(runtime==null||destroyed||!NavigationPolicy.allowed(initialUri))return;
         if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs.");return;}
         Tab t=new Tab(null,desktopDefault);configure(t);tabs.add(t);
-        try{t.session.open(runtime);select(t);navigate("about:blank");}
+        try{t.session.open(runtime);select(t);navigate(initialUri);}
         catch(RuntimeException e){tabs.remove(t);if(t.session.isOpen())t.session.close();toast("Tab konnte nicht geöffnet werden.");if(!tabs.isEmpty())select(tabs.get(0));}
+    }
+    private static boolean isWebIntent(Intent incoming){return incoming!=null&&Intent.ACTION_VIEW.equals(incoming.getAction());}
+    private static String externalLink(Intent incoming){
+        return isWebIntent(incoming)?NavigationPolicy.externalLink(incoming.getAction(),incoming.getDataString()):null;
+    }
+    private void clearIncomingIntent(){setIntent(new Intent(this,GeckoTestActivity.class).setAction(Intent.ACTION_MAIN));}
+    private void openExternal(Intent incoming,String uri){
+        if(runtime==null||destroyed)return;
+        if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs. Bitte einen Tab schließen und den Link erneut öffnen.");return;}
+        if(!uri.equals(incoming.getDataString()))toast("HTTP-Link wird ausschließlich als HTTPS geöffnet.");
+        if(downloadListDialog!=null)downloadListDialog.dismiss();
+        // Always open a normal, independent tab. Existing pages, including login
+        // popups, are not overwritten. New tabs inherit the explicit desktop default.
+        newTab(uri);
+    }
+    @Override protected void onNewIntent(Intent incoming){
+        super.onNewIntent(incoming);clearIncomingIntent();
+        if(!isWebIntent(incoming))return;
+        String uri=externalLink(incoming);
+        if(uri==null){toast("Nur gültige HTTPS-Weblinks werden geöffnet.");return;}
+        openExternal(incoming,uri);
     }
     private void select(Tab t){
         if(!live(t))return;
@@ -708,7 +739,7 @@ public final class GeckoTestActivity extends Activity {
         String mime=GeckoDownloadPolicy.mime(type,name);
         final boolean[] handed={false};
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Download speichern?")
-            .setMessage(name+"\n"+GeckoDownloadPolicy.bytes(length)+"\nQuelle: "+NavigationPolicy.displayHost(response.uri)+"\n\nSpeichern im Android-Ordner Downloads. Datei wird nicht automatisch geöffnet oder installiert.")
+            .setMessage(name)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(d,i)->{
                 if(!live(owner)||active!=owner||!foreground)return;
                 try{

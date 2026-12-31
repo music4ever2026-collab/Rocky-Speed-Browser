@@ -4,6 +4,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NavigationPolicyTest {
+    @Test public void externalHttpsKeepsWholeUrl(){
+        String uri="https://github.com/owner/repo?x=a%2Fb&y=c#readme";
+        assertEquals(uri,NavigationPolicy.externalLink("android.intent.action.VIEW",uri));
+        assertEquals("https://example.org:8443/path",NavigationPolicy.externalLink("android.intent.action.VIEW","https://example.org:8443/path"));
+    }
+    @Test public void externalHttpUpgradesOnlyWithoutExplicitPort(){
+        assertEquals("https://example.org/a?x=1#b",NavigationPolicy.externalLink("android.intent.action.VIEW","http://example.org/a?x=1#b"));
+        assertNull(NavigationPolicy.externalLink("android.intent.action.VIEW","http://example.org:8080/a"));
+    }
+    @Test public void externalRejectsWrongActionAndUnsafeUri(){
+        String action="android.intent.action.VIEW";
+        assertNull(NavigationPolicy.externalLink("android.intent.action.SEND","https://example.org"));
+        assertNull(NavigationPolicy.externalLink(null,"https://example.org"));
+        assertNull(NavigationPolicy.externalLink(action,null));
+        for(String uri:new String[]{"about:blank","about:license","javascript:alert(1)","intent://host","content://a","file:///tmp/x","example.org","https://a@b.example/x","http://a@b.example/x","https://example.org:65536","https://example.org/ bad","http://example.org\\@evil.example"})
+            assertNull(uri,NavigationPolicy.externalLink(action,uri));
+    }
     @Test public void acceptsOrdinaryDomains(){ assertEquals("https://en.uptodown.com",NavigationPolicy.typed("en.uptodown.com")); }
     @Test public void keepsRealOauthNavigationUnmodified(){ String u="https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fexample.org%2Fcallback&state=opaque";assertEquals(u,NavigationPolicy.typed(u)); }
     @Test public void noHttpDowngrade(){ assertNull(NavigationPolicy.typed("http://accounts.google.com"));assertFalse(NavigationPolicy.allowed("http://example.org")); }

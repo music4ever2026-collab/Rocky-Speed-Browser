@@ -16,6 +16,19 @@ final class NavigationPolicy {
             return uri;
         } catch (Exception e) { return null; }
     }
+    /** Only ACTION_VIEW data from Android. No search fallback, local pages or external dispatch.
+     * Preserve the original HTTPS URL byte-for-byte; HTTP is attempted only as HTTPS. */
+    static String externalLink(String action,String raw) {
+        if(!"android.intent.action.VIEW".equals(action)||raw==null)return null;
+        if(https(raw)!=null)return raw;
+        if(raw.regionMatches(true,0,"http://",0,7)){
+            String upgraded="https://"+raw.substring(7);
+            URI uri=https(upgraded);
+            // Do not guess the HTTPS port of an explicitly addressed HTTP service.
+            if(uri!=null&&uri.getPort()==-1)return upgraded;
+        }
+        return null;
+    }
     static boolean allowed(String raw) {
         return https(raw) != null || "about:blank".equals(raw) || "about:license".equals(raw)
                 || "about:buildconfig".equals(raw);

@@ -1621,8 +1621,9 @@ public final class MainActivity extends Activity {
         DownloadDestinations.Folder folder=destinations.current();
         if(folder.custom()&&(!destinations.usable(folder)||!destinations.canQueue())){toast("Zielordner nicht verfügbar oder zu viele offene Übergaben. Bitte Einstellung prüfen.");return;}
         String originalName=BrowserPolicy.safeFilename(guessed);
-        String detail=BrowserPolicy.isHttp(url)?"\nHTTP ist unverschlüsselt.":"";
-        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(originalName+"\n"+url+detail+(size>=0?"\n"+size+" Bytes":"")+"\nZielordner: "+folder.label+(folder.custom()?" (Übergabe bei geöffnetem Browser)":"")+"\nKeine WebView-Login-Cookies werden weitergegeben.")
+        // Never render signed download URLs, query parameters or bearer tokens.
+        String detail=BrowserPolicy.isHttp(url)?"\n\nHTTP ist unverschlüsselt.":"";
+        new AlertDialog.Builder(this).setTitle("Datei herunterladen?").setMessage(originalName+detail)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Download",(d,w)->{
                 try{
                     String name=destinations.availableName(folder,originalName);
