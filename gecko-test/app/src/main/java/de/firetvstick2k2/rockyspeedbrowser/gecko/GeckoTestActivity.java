@@ -27,12 +27,12 @@ import java.util.List;
  */
 public final class GeckoTestActivity extends Activity {
     private static final int BG=0xff020817, PANEL=0xff071a31, BLUE=0xff20bfff,
-            FG=0xffeef6ff, MUTED=0xffa4bad0, WARN=0xffffc45d;
+            FG=0xffeef6ff, MUTED=0xffa4bad0, WARN=0xffffc45d, PRIVATE=0xffd0a6ff;
     private static final int MAX_TABS=GeckoTabState.MAX_TABS;
     private static final String SETTINGS="gecko-browser-settings", TAB_STATE="tab-state-v1", RESTORE_TABS="restore-tabs", DESKTOP_DEFAULT="desktop-default";
     private static GeckoRuntime runtime;
     private final List<Tab> tabs=new ArrayList<>();
-    private Tab active;
+    private Tab active,lastNormal;
     private GeckoView web;
     private LinearLayout root,chrome,compactRow;
     private ScrollView home;
@@ -54,7 +54,7 @@ public final class GeckoTestActivity extends Activity {
     private ScrollView suggestions;
     private LinearLayout suggestionRows;
     private boolean changingAddress;
-    private TextView status,findCount;
+    private TextView status,findCount,privateHomeNote;
     private LinearLayout findBar;
     private EditText findText;
     private Tab findOwner;
@@ -70,13 +70,18 @@ public final class GeckoTestActivity extends Activity {
     private static final class Tab {
         final GeckoSession session;
         final Tab opener;
+        final boolean privateMode;
         String uri="about:blank", title="Neuer Tab", securityOrigin="", error="";
         String rememberedUri=GeckoTabState.BLANK, pendingRestore;
         boolean back,forward,loading,secure;
         int progress;
-        Tab(Tab parent,boolean desktop) {
+        Tab(Tab parent,boolean desktop){this(parent,desktop,parent!=null&&parent.privateMode);}
+        Tab(Tab parent,boolean desktop,boolean privateMode) {
             opener=parent;
+            // Opener children always inherit their parent's privacy context.
+            this.privateMode=parent!=null?parent.privateMode:privateMode;
             session=new GeckoSession(new GeckoSessionSettings.Builder()
+                    .usePrivateMode(this.privateMode)
                     .suspendMediaWhenInactive(true)
                     .userAgentMode(desktop?GeckoSessionSettings.USER_AGENT_MODE_DESKTOP:GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
                     .viewportMode(desktop?GeckoSessionSettings.VIEWPORT_MODE_DESKTOP:GeckoSessionSettings.VIEWPORT_MODE_MOBILE).build());
@@ -147,22 +152,21 @@ public final class GeckoTestActivity extends Activity {
     }
     private void saveTabs(){
         if(destroyed||browserSettings==null||!restoreTabsEnabled)return;
-        List<GeckoTabState.Page> pages=new ArrayList<>();
-        Tab selected=active;
-        while(selected!=null&&selected.opener!=null)selected=selected.opener;
-        int index=0;
+        List<GeckoTabState.LivePage> pages=new ArrayList<>();
         for(Tab t:tabs){
-            if(t.opener!=null)continue; // never reconstruct an OAuth or other popup
-            if(t==selected)index=pages.size();
-            pages.add(new GeckoTabState.Page(t.rememberedUri,desktop(t)));
+            // Private URIs are never copied to remembered metadata, and the
+            // capture filter independently excludes private and popup tabs.
+            pages.add(new GeckoTabState.LivePage(t.privateMode?GeckoTabState.BLANK:t.rememberedUri,
+                    desktop(t),t.privateMode,t.opener!=null));
         }
-        String encoded=GeckoTabState.encode(pages,index);
+        GeckoTabState.Snapshot captured=GeckoTabState.capture(pages,tabs.indexOf(lastNormal));
+        String encoded=GeckoTabState.encode(captured.pages,captured.selected);
         if(!java.util.Objects.equals(lastTabState,encoded)){
             lastTabState=encoded;browserSettings.edit().putString(TAB_STATE,encoded).apply();
         }
     }
     private void setRemembered(Tab t,String uri){
-        if(t.opener!=null)return;
+        if(t.privateMode||t.opener!=null)return;
         String next=GeckoTabState.safeUri(uri);
         if(!next.equals(t.rememberedUri)){t.rememberedUri=next;saveTabs();}
     }
@@ -170,7 +174,7 @@ public final class GeckoTestActivity extends Activity {
         if(!java.util.Objects.equals(t.rememberedUri,next))setRemembered(t,GeckoTabState.BLANK);
     }
     private void rememberConfirmed(Tab t){
-        if(!live(t)||t.opener!=null||t.pendingRestore!=null)return;
+        if(!live(t)||t.privateMode||t.opener!=null||t.pendingRestore!=null)return;
         boolean trusted=t.secure&&!t.loading&&t.error.isEmpty()
                 &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin);
         setRemembered(t,trusted?t.uri:GeckoTabState.BLANK);
@@ -306,6 +310,9 @@ public final class GeckoTestActivity extends Activity {
         page.addView(homeText("ROCKY GECKO",26,BLUE,true));
         page.addView(homeText("Web · Streaming · Development",15,MUTED,false));
         page.addView(homeText("Unabhängige Gecko-Engine · TEST",13,WARN,false));
+        privateHomeNote=homeText("PRIVATER TAB\nKein Rocky-Verlauf, keine Tab-Speicherung.\nPrivate Tabs vollständig schließen, um die Sitzung zu beenden.\nNicht anonym im Internet.",14,PRIVATE,true);
+        privateHomeNote.setPadding(0,dp(16),0,0);privateHomeNote.setVisibility(View.GONE);
+        page.addView(privateHomeNote);
         return scroll;
     }
     private void showSearchProviders(){
@@ -325,7 +332,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void renderSuggestions(String value){
         dismissSuggestions();
-        if(lists==null||suggestions==null||!address.hasFocus()||toolbarHidden||!lists.historyEnabled())return;
+        if(isPrivateActive()||lists==null||suggestions==null||!address.hasFocus()||toolbarHidden||!lists.historyEnabled())return;
         List<String> matches=lists.suggest(value);if(matches.isEmpty())return;
         for(String url:matches){
             Button b=button(GeckoListPolicy.hostLabel(url),"Webseite aus Verlauf öffnen",()->{
@@ -370,7 +377,15 @@ public final class GeckoTestActivity extends Activity {
         boolean start=isHome(t);
         if(home!=null){if(start&&toolbarHidden)showToolbar();home.setVisibility(start?View.VISIBLE:View.GONE);web.setVisibility(start?View.INVISIBLE:View.VISIBLE);}
     }
+    private boolean isPrivateActive(){return active!=null&&active.privateMode;}
     private boolean live(Tab t){return !destroyed&&tabs.contains(t);}
+    private boolean hasPrivateTabs(){for(Tab t:tabs)if(t.privateMode)return true;return false;}
+    private void protectPrivateScreens(){
+        // Protect recent-task snapshots and screenshots while any private tab
+        // remains, even if a normal tab is temporarily in front.
+        int flag=android.view.WindowManager.LayoutParams.FLAG_SECURE;
+        if(hasPrivateTabs())getWindow().addFlags(flag);else getWindow().clearFlags(flag);
+    }
     private void toast(String msg){if(!destroyed)Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     private void submit(){
         if(active==null)return;
@@ -390,13 +405,44 @@ public final class GeckoTestActivity extends Activity {
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
     }
-    private void newTab(){newTab("about:blank");}
-    private void newTab(String initialUri){
+    private void newTab(){newTab("about:blank",isPrivateActive());}
+    private void newTab(String initialUri){newTab(initialUri,false);}
+    private void newTab(String initialUri,boolean privateMode){
         if(runtime==null||destroyed||!NavigationPolicy.allowed(initialUri))return;
         if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs.");return;}
-        Tab t=new Tab(null,desktopDefault);configure(t);tabs.add(t);
+        Tab previous=active;
+        boolean desktop=privateMode&&isPrivateActive()?desktop(active):desktopDefault;
+        Tab t=new Tab(null,desktop,privateMode);configure(t);tabs.add(t);protectPrivateScreens();
         try{t.session.open(runtime);select(t);navigate(initialUri);}
-        catch(RuntimeException e){tabs.remove(t);if(t.session.isOpen())t.session.close();toast("Tab konnte nicht geöffnet werden.");if(!tabs.isEmpty())select(tabs.get(0));}
+        catch(RuntimeException e){
+            if(web.getSession()==t.session)web.releaseSession();
+            tabs.remove(t);if(t.session.isOpen())t.session.close();
+            if(active==t)active=null;protectPrivateScreens();toast("Tab konnte nicht geöffnet werden.");
+            if(live(previous))select(previous);else if(!tabs.isEmpty())select(tabs.get(0));
+        }
+    }
+    private void openPrivateTab(){
+        if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs.");return;}
+        newTab("about:blank",true);
+        if(isPrivateActive())toast("Privat · Screenshots gesperrt, solange private Tabs geöffnet sind.");
+    }
+    private void confirmClosePrivateTabs(){
+        if(!hasPrivateTabs())return;
+        new AlertDialog.Builder(this).setTitle("Private Tabs schließen?")
+            .setMessage("Alle privaten Tabs und ihre temporären Sitzungen werden geschlossen. Normale Tabs und ihre Daten bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->closePrivateTabs()).show();
+    }
+    private void closePrivateTabs(){
+        boolean selected=isPrivateActive();
+        if(selected){closeFind();if(web.getSession()!=null)web.releaseSession();active=null;}
+        if(popupDialog!=null&&popupOwner!=null&&popupOwner.privateMode)popupDialog.dismiss();
+        for(Tab t:new ArrayList<>(tabs))if(t.privateMode){tabs.remove(t);if(t.session.isOpen())t.session.close();}
+        if(selected){
+            if(live(lastNormal))select(lastNormal);
+            else if(!tabs.isEmpty())select(tabs.get(0));
+            else newTab("about:blank",false);
+        }
+        protectPrivateScreens();refresh(true);saveTabs();
     }
     private static boolean isWebIntent(Intent incoming){return incoming!=null&&Intent.ACTION_VIEW.equals(incoming.getAction());}
     private static String externalLink(Intent incoming){
@@ -410,7 +456,8 @@ public final class GeckoTestActivity extends Activity {
         if(downloadListDialog!=null)downloadListDialog.dismiss();
         // Always open a normal, independent tab. Existing pages, including login
         // popups, are not overwritten. New tabs inherit the explicit desktop default.
-        newTab(uri);
+        if(isPrivateActive())toast("Externer Link öffnet einen normalen Tab.");
+        newTab(uri,false);
     }
     @Override protected void onNewIntent(Intent incoming){
         super.onNewIntent(incoming);clearIncomingIntent();
@@ -435,6 +482,11 @@ public final class GeckoTestActivity extends Activity {
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
+        protectPrivateScreens();
+        if(!t.privateMode){
+            Tab normal=t;while(normal.opener!=null)normal=normal.opener;
+            if(live(normal))lastNormal=normal;
+        }
         if(web.getSession()!=null&&web.getSession()!=t.session)web.releaseSession();
         attachSelected(t);dismissSuggestions();if(address.hasFocus())root.requestFocus();showToolbar();refresh(true);
         if(pending!=null){t.pendingRestore=null;navigate(pending);}
@@ -453,17 +505,20 @@ public final class GeckoTestActivity extends Activity {
         int idx=tabs.indexOf(t);boolean selected=t==active;
         if(web.getSession()==t.session)web.releaseSession();
         tabs.remove(t);if(t.session.isOpen())t.session.close();
+        if(lastNormal==t)lastNormal=null;
         if(selected){
             active=null;
             if(tabs.isEmpty()){if(!destroyed)newTab();}
             else select(tabs.contains(t.opener)?t.opener:tabs.get(Math.min(idx,tabs.size()-1)));
         }else refresh(false);
-        saveTabs();
+        protectPrivateScreens();saveTabs();
     }
     private void refresh(boolean updateAddress){
         if(destroyed||status==null)return;
         count.setText(Integer.toString(tabs.size()));
         Tab t=active;if(t==null)return;
+        count.setTextColor(t.privateMode?PRIVATE:BLUE);
+        if(privateHomeNote!=null)privateHomeNote.setVisibility(t.privateMode?View.VISIBLE:View.GONE);
         // A navigation callback must not overwrite an address the user is typing.
         if(updateAddress&&!address.hasFocus())setAddressText(NavigationPolicy.visibleAddress(t.uri));
         showContent(t);
@@ -472,11 +527,11 @@ public final class GeckoTestActivity extends Activity {
         String host=NavigationPolicy.displayHost(t.uri);
         boolean verified=t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin);
         String msg=!t.error.isEmpty()?t.error:t.loading?"Lädt …":verified?"TLS bestätigt":NavigationPolicy.https(t.uri)!=null?"TLS nicht bestätigt":"Bereit";
-        status.setText(host+" · "+msg);
-        status.setTextColor(verified&&t.error.isEmpty()?BLUE:(!t.error.isEmpty()||(!verified&&NavigationPolicy.https(t.uri)!=null)?WARN:MUTED));
-        // Keep errors and nonconfirmed HTTPS status visible even in expanded page view.
-        status.setVisibility(t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
-        address.setContentDescription(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche");
+        status.setText((t.privateMode?"PRIVAT · ":"")+host+" · "+msg);
+        status.setTextColor(!t.error.isEmpty()||(!verified&&NavigationPolicy.https(t.uri)!=null)?WARN:t.privateMode?PRIVATE:verified?BLUE:MUTED);
+        // Private mode is always marked, also if the toolbar is hidden.
+        status.setVisibility(!t.privateMode&&t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
+        address.setContentDescription((t.privateMode?"Privater Tab – ":"")+(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche"));
     }
     private void buildFindBar(){
         findBar=new LinearLayout(this);findBar.setOrientation(LinearLayout.VERTICAL);findBar.setPadding(0,dp(3),0,0);
@@ -568,18 +623,21 @@ public final class GeckoTestActivity extends Activity {
             try{settings.setUserAgentMode(oldUa);settings.setViewportMode(oldViewport);}catch(RuntimeException ignored){}
             toast("Ansichtswechsel nicht möglich.");return;
         }
-        desktopDefault=enable;
-        browserSettings.edit().putBoolean(DESKTOP_DEFAULT,enable).apply();
+        if(!t.privateMode){
+            desktopDefault=enable;
+            browserSettings.edit().putBoolean(DESKTOP_DEFAULT,enable).apply();
+        }
         saveTabs();refresh(false);
     }
     private void sharePage(){
+        if(isPrivateActive())return;
         Tab t=active;String uri=t==null?null:PageToolsPolicy.shareable(t.uri,t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin));
         if(uri==null){toast("Nur unbedenklich gefilterte bestätigte HTTPS-Adressen können geteilt werden.");return;}
         android.content.Intent send=new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,uri);
         try{startActivity(android.content.Intent.createChooser(send,"Adresse teilen"));}catch(RuntimeException e){toast("Teilen nicht verfügbar.");}
     }
     private void recordVisit(Tab t){
-        if(live(t)&&active==t&&foreground&&!t.loading&&t.error.isEmpty()&&t.secure
+        if(live(t)&&!t.privateMode&&active==t&&foreground&&!t.loading&&t.error.isEmpty()&&t.secure
                 &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin))lists.record(t.uri);
     }
     private void configure(Tab t){
@@ -699,8 +757,9 @@ public final class GeckoTestActivity extends Activity {
         int index=0;
         for(Tab t:new ArrayList<>(tabs)){
             java.net.URI u=NavigationPolicy.https(t.uri);String label=u==null?(isHome(t)?"Startseite":"Lokale Seite"):u.getHost();
-            String tabLabel=(t==active?"● ":"")+(++index)+". "+label;
+            String tabLabel=(t==active?"● ":"")+(++index)+". "+(t.privateMode?isPrivateActive()?"PRIVAT · "+label:"Privater Tab":label);
             LinearLayout row=row();Button open=button(tabLabel,"Tab auswählen",()->{dialog.dismiss();if(live(t))select(t);});
+            if(t.privateMode)open.setTextColor(PRIVATE);
             open.setEllipsize(TextUtils.TruncateAt.END);open.setSingleLine(true);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
             addButton(row,button("×","Tab schließen",()->{dialog.dismiss();close(t);}));
             list.addView(row,new LinearLayout.LayoutParams(-1,-2));
@@ -708,12 +767,12 @@ public final class GeckoTestActivity extends Activity {
         dialog.show();
     }
     private void confirmCloseAllTabs(){
-        new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Lokale Website-Daten werden dabei nicht gelöscht.")
+        new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
                 closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
-                active=null;saveTabs();newTab();
+                active=null;lastNormal=null;saveTabs();newTab("about:blank",false);protectPrivateScreens();
             }).show();
     }
     private void menuAction(PopupMenu m,String title,boolean enabled,Runnable run){
@@ -721,6 +780,11 @@ public final class GeckoTestActivity extends Activity {
     }
     private void requestDownload(Tab owner,WebResponse response){
         if(response==null||response.body==null)return;
+        if(owner.privateMode){
+            downloads.discard(response.body);
+            if(live(owner)&&active==owner)toast("Dateidownloads sind im privaten Testmodus deaktiviert.");
+            return;
+        }
         if(!live(owner)||active!=owner||!foreground||downloadPrompt!=null){
             downloads.discard(response.body);return;
         }
@@ -757,7 +821,7 @@ public final class GeckoTestActivity extends Activity {
         dialog.show();
     }
     private void showDownloads(){
-        if(destroyed)return;
+        if(destroyed||isPrivateActive())return;
         if(!GeckoDownloads.supported()){
             new AlertDialog.Builder(this).setTitle("Downloads").setMessage("Native Gecko-Downloads sind in diesem Test ab Android 10 verfügbar. Speicherwahl für ältere Android-Versionen folgt.").setPositiveButton("OK",null).show();return;
         }
@@ -818,28 +882,33 @@ public final class GeckoTestActivity extends Activity {
     }
     private void showMenu(View anchor){
         dismissSuggestions();Tab t=active;boolean opened=t!=null&&t.session.isOpen();
+        boolean privateMode=isPrivateActive();
         PopupMenu m=new PopupMenu(this,anchor);
         menuAction(m,"Adresse eingeben / suchen",true,this::focusAddress);
         menuAction(m,"Zurück",opened&&t.back,()->historyPage(false));
         menuAction(m,"Vorwärts",opened&&t.forward,()->historyPage(true));
         menuAction(m,opened&&t.loading?"Stopp":"Neu laden",opened,this::reloadPage);
-        String bookmark=opened?GeckoListPolicy.bookmarkUri(t.uri):null;
+        String bookmark=opened&&!privateMode?GeckoListPolicy.bookmarkUri(t.uri):null;
         boolean saved=bookmark!=null&&lists.find(bookmark)!=null;
-        menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
-        menuAction(m,"Lesezeichen",true,()->showBookmarks(""));
-        menuAction(m,"Verlauf",true,this::showHistory);
-        menuAction(m,"Downloads",true,this::showDownloads);
-        menuAction(m,"Google Passwortmanager",opened,()->navigate("https://passwords.google.com/"));
+        menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&!privateMode&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
+        menuAction(m,"Lesezeichen",!privateMode,()->showBookmarks(""));
+        menuAction(m,"Verlauf",!privateMode,this::showHistory);
+        menuAction(m,"Downloads",!privateMode,this::showDownloads);
+        menuAction(m,"Google Passwortmanager",opened&&!privateMode,()->{if(!isPrivateActive())navigate("https://passwords.google.com/");});
+        if(privateMode)menuAction(m,"Normaler Tab",true,()->newTab("about:blank",false));
+        else menuAction(m,"Privates Fenster",true,this::openPrivateTab);
+        if(hasPrivateTabs())menuAction(m,"Private Tabs schließen",true,this::confirmClosePrivateTabs);
         boolean page=opened&&!t.loading&&t.error.isEmpty()&&NavigationPolicy.https(t.uri)!=null;
         menuAction(m,"Desktop-Modus: "+(opened&&desktop(t)?"EIN":"AUS"),page||(opened&&isHome(t)),this::toggleDesktop);
         menuAction(m,"Seitensuche",page,this::showFind);
-        menuAction(m,"Adresse teilen",page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
+        menuAction(m,"Adresse teilen",!privateMode&&page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
-        menuAction(m,"Einstellungen",true,this::showSettings);
+        menuAction(m,"Einstellungen",!privateMode,this::showSettings);
         menuAction(m,"Über Rocky Gecko",true,this::showAbout);
         m.show();
     }
     private void showSettings(){
+        if(isPrivateActive())return;
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
             .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Verlauf löschen","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS")},(d,i)->{
                 if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)confirmClearHistory();else restoreTabsSettings();
@@ -852,6 +921,7 @@ public final class GeckoTestActivity extends Activity {
         e.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);return e;
     }
     private void bookmarkPage(){
+        if(isPrivateActive())return;
         Tab t=active;String uri=t==null?null:GeckoListPolicy.bookmarkUri(t.uri);
         if(uri==null||t.loading||!t.secure||!NavigationPolicy.origin(t.uri).equals(t.securityOrigin)){
             toast("Nur bestätigte HTTPS-Adressen ohne Anmeldeparameter können gespeichert werden.");return;
@@ -912,6 +982,7 @@ public final class GeckoTestActivity extends Activity {
         chip.setOnClickListener(v->open.run());return chip;
     }
     private void showBookmarks(String folder){
+        if(isPrivateActive())return;
         if(!lists.folderExists(folder))folder="";final String current=folder;
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(4),dp(12),dp(10));
         ScrollView scroll=new ScrollView(this);scroll.addView(rows);scroll.setFillViewport(false);
@@ -971,6 +1042,7 @@ public final class GeckoTestActivity extends Activity {
             .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{lists.clearHistory();dismissSuggestions();toast("Verlauf gelöscht.");}).show();
     }
     private void showHistory(){
+        if(isPrivateActive())return;
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(4),dp(12),dp(4));
         ScrollView scroll=new ScrollView(this);scroll.addView(rows);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Verlauf · Webseiten").setView(scroll)
@@ -1032,13 +1104,13 @@ public final class GeckoTestActivity extends Activity {
         if(findOwner!=null){closeFind();return;}
         if(toolbarHidden){showToolbar();return;}
         if(active!=null&&active.back){active.session.goBack();return;}
-        if(active!=null&&active.opener!=null){close(active);return;}
+        if(active!=null&&(active.opener!=null||active.privateMode)){close(active);return;}
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
         saveTabs();closeFind();destroyed=true;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
-        tabs.clear();active=null;super.onDestroy();
+        tabs.clear();active=null;lastNormal=null;super.onDestroy();
     }
 }

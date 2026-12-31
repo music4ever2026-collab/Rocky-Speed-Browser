@@ -6,6 +6,33 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class GeckoTabStateTest {
+    @Test public void privateAndPopupTabsNeverEnterSnapshot(){
+        List<GeckoTabState.LivePage> live=List.of(
+                new GeckoTabState.LivePage("https://normal.example/a",false,false,false),
+                new GeckoTabState.LivePage("https://private.example/private",true,true,false),
+                new GeckoTabState.LivePage("https://popup.example/",false,false,true),
+                new GeckoTabState.LivePage("https://private-popup.example/",true,true,true),
+                new GeckoTabState.LivePage("https://normal.example/b",true,false,false));
+        GeckoTabState.Snapshot s=GeckoTabState.capture(live,4);
+        String encoded=GeckoTabState.encode(s.pages,s.selected);
+        assertEquals(2,s.pages.size());assertEquals(1,s.selected);
+        assertEquals("https://normal.example/b",s.pages.get(1).uri);
+        assertFalse(encoded.contains("private"));assertFalse(encoded.contains("popup"));
+    }
+    @Test public void noPrivateRestoreEvenWhenOnlyPrivateTabsRemain(){
+        GeckoTabState.Snapshot s=GeckoTabState.capture(List.of(
+                new GeckoTabState.LivePage("https://example.org/private",true,true,false),
+                new GeckoTabState.LivePage("https://example.org/popup",false,true,true)),1);
+        assertTrue(s.pages.isEmpty());
+        assertTrue(GeckoTabState.decode(GeckoTabState.encode(s.pages,s.selected)).pages.isEmpty());
+    }
+    @Test public void invalidSelectedPrivateFallsBackToFirstNormal(){
+        GeckoTabState.Snapshot s=GeckoTabState.capture(List.of(
+                new GeckoTabState.LivePage("https://example.org/secret",true,true,false),
+                new GeckoTabState.LivePage("https://example.org/public",false,false,false)),0);
+        assertEquals(0,s.selected);assertEquals(1,s.pages.size());
+        assertEquals("https://example.org/public",s.pages.get(0).uri);
+    }
     @Test public void normalTabMetadataRoundTrips(){
         List<GeckoTabState.Page> pages=List.of(new GeckoTabState.Page("https://github.com/example/project/actions",true),
                 new GeckoTabState.Page("https://www.gmx.de/",false),new GeckoTabState.Page("about:blank",true));

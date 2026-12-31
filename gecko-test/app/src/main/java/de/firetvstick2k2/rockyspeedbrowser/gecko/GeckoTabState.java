@@ -38,6 +38,25 @@ final class GeckoTabState {
         }
     }
 
+    /** Live metadata is filtered before it reaches the persisted codec. */
+    static final class LivePage {
+        final String uri;
+        final boolean desktop,privateMode,popup;
+        LivePage(String uri,boolean desktop,boolean privateMode,boolean popup){
+            this.uri=uri;this.desktop=desktop;this.privateMode=privateMode;this.popup=popup;
+        }
+    }
+    static Snapshot capture(List<LivePage> live,int selected){
+        List<Page> pages=new ArrayList<>();int index=0;
+        for(int i=0;i<live.size()&&pages.size()<MAX_TABS;i++){
+            LivePage p=live.get(i);
+            if(p==null||p.privateMode||p.popup)continue;
+            if(i==selected)index=pages.size();
+            pages.add(new Page(p.uri,p.desktop));
+        }
+        return new Snapshot(pages,index);
+    }
+
     static String encode(List<Page> pages,int selected){
         int n=Math.min(MAX_TABS,pages.size());
         StringBuilder text=new StringBuilder("v1\n").append(selected>=0&&selected<n?selected:0);
