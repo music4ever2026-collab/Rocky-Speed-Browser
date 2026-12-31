@@ -40,7 +40,13 @@ public final class GeckoTestActivity extends Activity {
     private ScrollView suggestions;
     private LinearLayout suggestionRows;
     private boolean changingAddress;
-    private TextView status;
+    private TextView status,findCount;
+    private LinearLayout findBar;
+    private EditText findText;
+    private Tab findOwner;
+    private long findEpoch;
+    private String lastFindQuery="";
+    private boolean findBusy;
     private Button count,homeButton,newButton,menuButton,restoreToolbar;
     private boolean narrowToolbar,toolbarHidden;
     private ProgressBar progress;
@@ -172,6 +178,7 @@ public final class GeckoTestActivity extends Activity {
             @Override public void afterTextChanged(android.text.Editable value){if(!changingAddress)renderSuggestions(value.toString());}
         });
         chrome.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)chrome.post(()->reflowToolbar(chrome.getWidth()));});
+        buildFindBar();
         status=new TextView(this);status.setTextSize(12);status.setTextColor(MUTED);status.setPadding(dp(4),dp(2),dp(4),dp(2));
         status.setMaxLines(3);chrome.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
@@ -246,6 +253,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void hideToolbar(){
         if(active==null||NavigationPolicy.https(active.uri)==null)return;
+        closeFind();
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         if(address.hasFocus())root.requestFocus();
         dismissSuggestions();toolbarHidden=true;compactRow.setVisibility(View.GONE);if(narrowToolbar)address.setVisibility(View.GONE);
@@ -255,12 +263,13 @@ public final class GeckoTestActivity extends Activity {
     }
     private void reloadPage(){
         Tab t=active;if(t==null||!t.session.isOpen())return;
+        closeFind();
         if(t.loading){t.session.stop();t.loading=false;t.error="Angehalten";refresh(false);}
         else {t.error="";t.secure=false;t.session.reload();refresh(false);}
     }
     private void historyPage(boolean forward){
         Tab t=active;if(t==null||!t.session.isOpen())return;
-        if(forward&&t.forward)t.session.goForward();else if(!forward&&t.back)t.session.goBack();
+        if(forward&&t.forward){closeFind();t.session.goForward();}else if(!forward&&t.back){closeFind();t.session.goBack();}
     }
     private boolean isHome(Tab t){return t!=null&&t.opener==null&&"about:blank".equals(t.uri)&&!t.loading&&t.error.isEmpty();}
     private void showContent(Tab t){
@@ -280,6 +289,7 @@ public final class GeckoTestActivity extends Activity {
     private void navigate(String uri){
         Tab t=active;
         if(t==null||!t.session.isOpen()||!NavigationPolicy.allowed(uri))return;
+        closeFind();
         if(address.hasFocus())root.requestFocus();
         t.error="";t.loading=true;t.secure=false;t.progress=0;t.securityOrigin="";
         // No mutation or special-case handling of a Google OAuth URI.
@@ -294,6 +304,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void select(Tab t){
         if(!live(t))return;
+        if(active!=t)closeFind();
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -307,6 +318,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void close(Tab t){
         if(!live(t))return;
+        if(findOwner==t)closeFind();
         if(popupDialog!=null&&popupOwner==t)popupDialog.dismiss();
         int idx=tabs.indexOf(t);boolean selected=t==active;
         if(web.getSession()==t.session)web.releaseSession();
@@ -335,6 +347,97 @@ public final class GeckoTestActivity extends Activity {
         status.setVisibility(t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
         address.setContentDescription(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche");
     }
+    private void buildFindBar(){
+        findBar=new LinearLayout(this);findBar.setOrientation(LinearLayout.VERTICAL);findBar.setPadding(0,dp(3),0,0);
+        LinearLayout row=row();findText=new EditText(this);findText.setSingleLine(true);findText.setSaveEnabled(false);
+        findText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        findText.setTextSize(15);findText.setTextColor(FG);findText.setHintTextColor(MUTED);findText.setHint("Auf Seite finden");
+        findText.setInputType(InputType.TYPE_CLASS_TEXT);findText.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        findText.setPadding(dp(8),0,dp(8),0);findText.setBackground(buttonBg());
+        findText.setContentDescription("Suchbegriff auf dieser Seite");
+        row.addView(findText,new LinearLayout.LayoutParams(0,dp(48),1));
+        findText.setOnEditorActionListener((v,action,event)->{
+            if(action==EditorInfo.IME_ACTION_SEARCH||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){runFind(false);return true;}return false;
+        });
+        String[] glyphs={"⌕","‹","›","×"},descs={"Seitensuche starten","Vorheriger Treffer","Nächster Treffer","Seitensuche schließen"};
+        Runnable[] actions={()->runFind(false),()->runFind(true),()->runFind(false),this::closeFind};
+        for(int i=0;i<glyphs.length;i++){
+            Button b=compactButton(glyphs[i],descs[i],actions[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(42),dp(48));lp.leftMargin=dp(3);row.addView(b,lp);
+        }
+        findBar.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        findCount=new TextView(this);findCount.setTextSize(12);findCount.setTextColor(BLUE);findCount.setGravity(Gravity.END);findCount.setPadding(0,0,dp(4),0);
+        findBar.addView(findCount,new LinearLayout.LayoutParams(-1,-2));chrome.addView(findBar,new LinearLayout.LayoutParams(-1,-2));
+        findBar.setSaveFromParentEnabled(false);findBar.setVisibility(View.GONE);
+    }
+    private void showFind(){
+        Tab t=active;if(t==null||!live(t)||!t.session.isOpen()||t.loading||NavigationPolicy.https(t.uri)==null)return;
+        if(findOwner!=t){closeFind();findOwner=t;findEpoch++;lastFindQuery="";findBusy=false;findText.setText("");findCount.setText("");}
+        showToolbar();dismissSuggestions();findBar.setVisibility(View.VISIBLE);findText.requestFocus();
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(findText,InputMethodManager.SHOW_IMPLICIT);
+        try{t.session.getFinder().setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL);}catch(RuntimeException ignored){}
+    }
+    private void closeFind(){
+        Tab old=findOwner;findOwner=null;findEpoch++;lastFindQuery="";findBusy=false;
+        if(findBar==null)return;
+        if(findText.hasFocus()){
+            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(findText.getWindowToken(),0);root.requestFocus();
+        }
+        findText.setText("");findCount.setText("");findBar.setVisibility(View.GONE);
+        if(old!=null&&old.session.isOpen())try{old.session.getFinder().clear();}catch(RuntimeException ignored){}
+    }
+    private void runFind(boolean backwards){
+        Tab t=findOwner;if(t==null||active!=t||!live(t)||!foreground||!t.session.isOpen()||findBusy)return;
+        String query=PageToolsPolicy.findQuery(findText.getText().toString());
+        if(query==null){findCount.setText("Suchbegriff eingeben.");return;}
+        long epoch=++findEpoch;String location=t.uri;
+        findBusy=true;findCount.setText("Sucht …");
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(findText.getWindowToken(),0);
+        String previous=lastFindQuery;
+        try{
+            t.session.getFinder().find(query.equals(previous)?null:query,backwards?GeckoSession.FINDER_FIND_BACKWARDS:GeckoSession.FINDER_FIND_FORWARD)
+                .accept(result->runOnUiThread(()->{
+                    if(!findStillCurrent(t,epoch,location))return;
+                    findBusy=false;lastFindQuery=query;
+                    if(!query.equals(PageToolsPolicy.findQuery(findText.getText().toString()))){findCount.setText("Neuen Suchbegriff starten.");return;}
+                    findCount.setText(result==null?"Suche nicht verfügbar":PageToolsPolicy.findLabel(result.found,result.current,result.total));
+                }),error->runOnUiThread(()->{
+                    if(findStillCurrent(t,epoch,location)){findBusy=false;lastFindQuery="";findCount.setText("Suche nicht verfügbar.");}
+                }));
+        }catch(RuntimeException e){findBusy=false;lastFindQuery="";findCount.setText("Suche nicht verfügbar.");}
+    }
+    private boolean findStillCurrent(Tab t,long epoch,String location){
+        return live(t)&&foreground&&active==t&&findOwner==t&&findEpoch==epoch&&location.equals(t.uri);
+    }
+    private boolean desktop(Tab t){
+        return t.session.getSettings().getUserAgentMode()==GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            &&t.session.getSettings().getViewportMode()==GeckoSessionSettings.VIEWPORT_MODE_DESKTOP;
+    }
+    private void toggleDesktop(){
+        Tab t=active;if(t==null||!live(t)||!t.session.isOpen()||t.loading||NavigationPolicy.https(t.uri)==null)return;
+        boolean enable=!desktop(t);String uri=t.uri;
+        new AlertDialog.Builder(this).setTitle(enable?"Desktop-Modus einschalten?":"Mobile Ansicht wiederherstellen?")
+            .setMessage("Die Seite wird neu geladen. Nicht während der Eingabe eines Formulars oder einer Anmeldung wechseln.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Neu laden",(d,i)->{
+                if(!live(t)||active!=t||!foreground||t.loading||!uri.equals(t.uri))return;
+                closeFind();GeckoSessionSettings settings=t.session.getSettings();
+                int oldUa=settings.getUserAgentMode(),oldViewport=settings.getViewportMode();
+                try{
+                    // Gecko's documented browser display modes, not a custom UA identity.
+                    settings.setUserAgentMode(enable?GeckoSessionSettings.USER_AGENT_MODE_DESKTOP:GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
+                    settings.setViewportMode(enable?GeckoSessionSettings.VIEWPORT_MODE_DESKTOP:GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
+                    t.secure=false;t.error="";t.session.reload();refresh(false);
+                }catch(RuntimeException e){
+                    try{settings.setUserAgentMode(oldUa);settings.setViewportMode(oldViewport);}catch(RuntimeException ignored){}
+                    toast("Ansichtswechsel nicht möglich.");
+                }
+            }).show();
+    }
+    private void sharePage(){
+        Tab t=active;String uri=t==null?null:PageToolsPolicy.shareable(t.uri,t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin));
+        if(uri==null){toast("Nur unbedenklich gefilterte bestätigte HTTPS-Adressen können geteilt werden.");return;}
+        android.content.Intent send=new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,uri);
+        try{startActivity(android.content.Intent.createChooser(send,"Adresse teilen"));}catch(RuntimeException e){toast("Teilen nicht verfügbar.");}
+    }
     private void recordVisit(Tab t){
         if(live(t)&&active==t&&foreground&&!t.loading&&t.error.isEmpty()&&t.secure
                 &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin))lists.record(t.uri);
@@ -353,6 +456,7 @@ public final class GeckoTestActivity extends Activity {
             @Override public void onLocationChange(GeckoSession s,String uri,
                     List<GeckoSession.PermissionDelegate.ContentPermission> perms,Boolean hasUserGesture){
                 if(!live(t))return;
+                if(findOwner==t&&!java.util.Objects.equals(t.uri,uri))closeFind();
                 if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.secure=false;t.error="Nicht unterstützte Seite";s.stop();}
                 else {if(!NavigationPolicy.origin(uri).equals(NavigationPolicy.origin(t.uri))){t.secure=false;t.securityOrigin="";}t.uri=uri;}
                 if(active==t){attachSelected(t);refresh(true);}
@@ -384,6 +488,7 @@ public final class GeckoTestActivity extends Activity {
         t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
             @Override public void onPageStart(GeckoSession s,String uri){
                 if(!live(t))return;
+                if(findOwner==t)closeFind();
                 if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert";if(active==t)refresh(false);return;}
                 t.uri=uri;t.secure=false;t.securityOrigin="";t.loading=true;t.error="";t.progress=0;
                 if(active==t){attachSelected(t);refresh(true);}
@@ -459,7 +564,7 @@ public final class GeckoTestActivity extends Activity {
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Lokale Website-Daten werden dabei nicht gelöscht.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
-                if(popupDialog!=null)popupDialog.dismiss();
+                closeFind();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
                 active=null;newTab();
@@ -481,6 +586,10 @@ public final class GeckoTestActivity extends Activity {
         menuAction(m,"Lesezeichen",true,()->showBookmarks(""));
         menuAction(m,"Verlauf",true,this::showHistory);
         menuAction(m,"Google Passwortmanager",opened,()->navigate("https://passwords.google.com/"));
+        boolean page=opened&&!t.loading&&t.error.isEmpty()&&NavigationPolicy.https(t.uri)!=null;
+        menuAction(m,"Desktop-Modus: "+(opened&&desktop(t)?"EIN":"AUS"),page,this::toggleDesktop);
+        menuAction(m,"Seitensuche",page,this::showFind);
+        menuAction(m,"Adresse teilen",page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
         menuAction(m,"Einstellungen",true,this::showSettings);
         menuAction(m,"Über Rocky Gecko",true,this::showAbout);
@@ -596,16 +705,17 @@ public final class GeckoTestActivity extends Activity {
             .setPositiveButton("OK",null).show();
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);}
-    @Override protected void onPause(){foreground=false;dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){foreground=false;closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
+        if(findOwner!=null){closeFind();return;}
         if(toolbarHidden){showToolbar();return;}
         if(active!=null&&active.back){active.session.goBack();return;}
         if(active!=null&&active.opener!=null){close(active);return;}
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        destroyed=true;if(popupDialog!=null)popupDialog.dismiss();
+        closeFind();destroyed=true;if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;super.onDestroy();
