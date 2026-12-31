@@ -36,6 +36,10 @@ public final class GeckoTestActivity extends Activity {
     private ScrollView home;
     private EditText address;
     private SearchEngine searchEngine=SearchEngine.GOOGLE;
+    private GeckoLists lists;
+    private ScrollView suggestions;
+    private LinearLayout suggestionRows;
+    private boolean changingAddress;
     private TextView status;
     private Button count,homeButton,newButton,menuButton,restoreToolbar;
     private boolean narrowToolbar,toolbarHidden;
@@ -58,6 +62,7 @@ public final class GeckoTestActivity extends Activity {
 
     @Override public void onCreate(Bundle ignored) {
         super.onCreate(ignored);
+        lists=new GeckoLists(this);
         searchEngine=SearchEngine.fromId(getSharedPreferences("gecko-browser-settings",MODE_PRIVATE).getString("search-engine","GOOGLE"));
         buildUi();
         try {
@@ -122,7 +127,7 @@ public final class GeckoTestActivity extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.rightMargin=dp(3);compactRow.addView(address,1,lp);
         }
         address.setVisibility(toolbarHidden&&narrow?View.GONE:View.VISIBLE);
-        if(focused&&!toolbarHidden){address.requestFocus();address.setText(draft);address.setSelection(address.length());}
+        if(focused&&!toolbarHidden){address.requestFocus();setAddressText(draft);address.setSelection(address.length());}
     }
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private void buildUi(){
@@ -147,8 +152,8 @@ public final class GeckoTestActivity extends Activity {
         address.setTextSize(16);address.setPadding(dp(8),0,dp(8),0);address.setBackground(buttonBg());
         address.setOnFocusChangeListener((v,focused)->{
             if(active==null)return;
-            if(focused){address.setText("about:blank".equals(active.uri)?"":active.uri);address.selectAll();}
-            else address.setText(NavigationPolicy.visibleAddress(active.uri));
+            if(focused){setAddressText("about:blank".equals(active.uri)?"":active.uri);address.selectAll();}
+            else {dismissSuggestions();setAddressText(NavigationPolicy.visibleAddress(active.uri));}
         });
         address.setOnEditorActionListener((v,action,event)->{
             if(action==EditorInfo.IME_ACTION_GO||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){submit();return true;}return false;
@@ -159,6 +164,13 @@ public final class GeckoTestActivity extends Activity {
         count=compactButton("0","Tabs",this::showTabs);addCompact(count,false);
         menuButton=compactButton("☰","Browser-Menü",()->{});menuButton.setOnClickListener(v->showMenu(menuButton));addCompact(menuButton,true);
         chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
+        suggestions=new ScrollView(this);suggestions.setBackground(buttonBg());suggestionRows=new LinearLayout(this);suggestionRows.setOrientation(LinearLayout.VERTICAL);
+        suggestions.addView(suggestionRows,new ScrollView.LayoutParams(-1,-2));chrome.addView(suggestions,new LinearLayout.LayoutParams(-1,0));suggestions.setVisibility(View.GONE);
+        address.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){}
+            @Override public void afterTextChanged(android.text.Editable value){if(!changingAddress)renderSuggestions(value.toString());}
+        });
         chrome.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)chrome.post(()->reflowToolbar(chrome.getWidth()));});
         status=new TextView(this);status.setTextSize(12);status.setTextColor(MUTED);status.setPadding(dp(4),dp(2),dp(4),dp(2));
         status.setMaxLines(3);chrome.addView(status);
@@ -193,7 +205,6 @@ public final class GeckoTestActivity extends Activity {
         page.addView(homeText("ROCKY GECKO",26,BLUE,true));
         page.addView(homeText("Web · Streaming · Development",15,MUTED,false));
         page.addView(homeText("Unabhängige Gecko-Engine · TEST",13,WARN,false));
-        addHomeControl(page,button("Adresse eingeben oder suchen","Adresszeile öffnen",this::focusAddress),dp(48));
         return scroll;
     }
     private void showSearchProviders(){
@@ -204,6 +215,26 @@ public final class GeckoTestActivity extends Activity {
             getSharedPreferences("gecko-browser-settings",MODE_PRIVATE).edit().putString("search-engine",searchEngine.name()).apply();
             dialog.dismiss();
         }).setNegativeButton("Schließen",null).show();
+    }
+    private void setAddressText(String value){
+        changingAddress=true;try{address.setText(value);}finally{changingAddress=false;}
+    }
+    private void dismissSuggestions(){
+        if(suggestions!=null){suggestions.setVisibility(View.GONE);suggestionRows.removeAllViews();}
+    }
+    private void renderSuggestions(String value){
+        dismissSuggestions();
+        if(lists==null||suggestions==null||!address.hasFocus()||toolbarHidden||!lists.historyEnabled())return;
+        List<String> matches=lists.suggest(value);if(matches.isEmpty())return;
+        for(String url:matches){
+            Button b=button(GeckoListPolicy.hostLabel(url),"Webseite aus Verlauf öffnen",()->{
+                dismissSuggestions();root.requestFocus();navigate(url);
+                ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+            });
+            b.setSingleLine(true);b.setEllipsize(TextUtils.TruncateAt.END);suggestionRows.addView(b,new LinearLayout.LayoutParams(-1,dp(48)));
+        }
+        int height=Math.max(dp(48),Math.min(dp(48*matches.size()),root.getHeight()/3));
+        suggestions.getLayoutParams().height=height;suggestions.setVisibility(View.VISIBLE);suggestions.requestLayout();
     }
     private void focusAddress(){
         showToolbar();address.requestFocus();
@@ -217,7 +248,7 @@ public final class GeckoTestActivity extends Activity {
         if(active==null||NavigationPolicy.https(active.uri)==null)return;
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         if(address.hasFocus())root.requestFocus();
-        toolbarHidden=true;compactRow.setVisibility(View.GONE);if(narrowToolbar)address.setVisibility(View.GONE);
+        dismissSuggestions();toolbarHidden=true;compactRow.setVisibility(View.GONE);if(narrowToolbar)address.setVisibility(View.GONE);
         restoreToolbar.setVisibility(View.VISIBLE);
         chrome.setPadding(dp(8),0,dp(8),0);
         toast("Leiste über ⌃ oder Android-Zurück einblenden.");
@@ -244,7 +275,7 @@ public final class GeckoTestActivity extends Activity {
         String uri=NavigationPolicy.addressInput(address.getText().toString(),searchEngine);
         if(uri==null){toast("Gültige HTTPS-Adresse oder Suchbegriff eingeben.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
-        root.requestFocus();navigate(uri);
+        dismissSuggestions();root.requestFocus();navigate(uri);
     }
     private void navigate(String uri){
         Tab t=active;
@@ -267,7 +298,7 @@ public final class GeckoTestActivity extends Activity {
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
         if(web.getSession()!=null&&web.getSession()!=t.session)web.releaseSession();
-        attachSelected(t);if(address.hasFocus())root.requestFocus();showToolbar();refresh(true);
+        attachSelected(t);dismissSuggestions();if(address.hasFocus())root.requestFocus();showToolbar();refresh(true);
     }
     private void attachSelected(Tab t){
         if(!live(t)||active!=t||!t.session.isOpen())return;
@@ -291,7 +322,7 @@ public final class GeckoTestActivity extends Activity {
         count.setText(Integer.toString(tabs.size()));
         Tab t=active;if(t==null)return;
         // A navigation callback must not overwrite an address the user is typing.
-        if(updateAddress&&!address.hasFocus())address.setText(NavigationPolicy.visibleAddress(t.uri));
+        if(updateAddress&&!address.hasFocus())setAddressText(NavigationPolicy.visibleAddress(t.uri));
         showContent(t);
         count.setContentDescription(tabs.size()+" offene Tabs – auswählen oder schließen");
         progress.setProgress(t.progress);progress.setVisibility(t.loading?View.VISIBLE:View.GONE);
@@ -303,6 +334,10 @@ public final class GeckoTestActivity extends Activity {
         // Keep errors and nonconfirmed HTTPS status visible even in expanded page view.
         status.setVisibility(t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
         address.setContentDescription(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche");
+    }
+    private void recordVisit(Tab t){
+        if(live(t)&&active==t&&foreground&&!t.loading&&t.error.isEmpty()&&t.secure
+                &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin))lists.record(t.uri);
     }
     private void configure(Tab t){
         t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
@@ -355,14 +390,14 @@ public final class GeckoTestActivity extends Activity {
             }
             @Override public void onProgressChange(GeckoSession s,int p){if(live(t)){t.progress=p;if(active==t)refresh(false);}}
             @Override public void onPageStop(GeckoSession s,boolean success){
-                if(live(t)){t.loading=false;if(!success&&t.error.isEmpty())t.error="Seite nicht vollständig geladen";if(active==t){attachSelected(t);refresh(false);}}
+                if(live(t)){t.loading=false;if(!success&&t.error.isEmpty())t.error="Seite nicht vollständig geladen";if(active==t){if(success)recordVisit(t);attachSelected(t);refresh(false);}}
             }
             @Override public void onSecurityChange(GeckoSession s,SecurityInformation security){
                 if(!live(t))return;
                 String current=NavigationPolicy.origin(t.uri), origin=NavigationPolicy.origin(security.origin);
                 t.secure=security.isSecure&&!security.isException&&!current.isEmpty()&&current.equals(origin)
                         &&security.mixedModeActive!=SecurityInformation.CONTENT_LOADED&&security.mixedModePassive!=SecurityInformation.CONTENT_LOADED;
-                t.securityOrigin=t.secure?origin:"";if(active==t)refresh(false);
+                t.securityOrigin=t.secure?origin:"";if(active==t){recordVisit(t);refresh(false);}
             }
         });
         t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
@@ -434,14 +469,18 @@ public final class GeckoTestActivity extends Activity {
         m.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{run.run();return true;});
     }
     private void showMenu(View anchor){
-        Tab t=active;boolean opened=t!=null&&t.session.isOpen();
+        dismissSuggestions();Tab t=active;boolean opened=t!=null&&t.session.isOpen();
         PopupMenu m=new PopupMenu(this,anchor);
         menuAction(m,"Adresse eingeben / suchen",true,this::focusAddress);
         menuAction(m,"Zurück",opened&&t.back,()->historyPage(false));
         menuAction(m,"Vorwärts",opened&&t.forward,()->historyPage(true));
         menuAction(m,opened&&t.loading?"Stopp":"Neu laden",opened,this::reloadPage);
+        String bookmark=opened?GeckoListPolicy.bookmarkUri(t.uri):null;
+        boolean saved=bookmark!=null&&lists.find(bookmark)!=null;
+        menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
+        menuAction(m,"Lesezeichen",true,()->showBookmarks(""));
+        menuAction(m,"Verlauf",true,this::showHistory);
         menuAction(m,"Google Passwortmanager",opened,()->navigate("https://passwords.google.com/"));
-        menuAction(m,"Uptodown öffnen",opened,()->navigate("https://en.uptodown.com/"));
         menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
         menuAction(m,"Einstellungen",true,this::showSettings);
         menuAction(m,"Über Rocky Gecko",true,this::showAbout);
@@ -449,8 +488,105 @@ public final class GeckoTestActivity extends Activity {
     }
     private void showSettings(){
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
-            .setItems(new String[]{"Suchmaschine: "+searchEngine.label},(d,i)->showSearchProviders())
+            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Verlauf löschen"},(d,i)->{
+                if(i==0)showSearchProviders();else if(i==1)historySettings();else confirmClearHistory();
+            })
             .setNegativeButton("Schließen",null).show();
+    }
+    private EditText dialogInput(String value,String hint){
+        EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);e.setHint(hint);e.setSelectAllOnFocus(true);
+        e.setSaveEnabled(false);e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);return e;
+    }
+    private void bookmarkPage(){
+        Tab t=active;String uri=t==null?null:GeckoListPolicy.bookmarkUri(t.uri);
+        if(uri==null||t.loading||!t.secure||!NavigationPolicy.origin(t.uri).equals(t.securityOrigin)){
+            toast("Nur bestätigte HTTPS-Adressen ohne Anmeldeparameter können gespeichert werden.");return;
+        }
+        GeckoLists.Entry prior=lists.find(uri);editBookmark(uri,prior,prior==null?"":prior.folder,false);
+    }
+    private void editBookmark(String uri,GeckoLists.Entry prior,String folder,boolean returnToList){
+        if(GeckoListPolicy.bookmarkUri(uri)==null)return;
+        List<String> folders=lists.folders();folders.sort(String.CASE_INSENSITIVE_ORDER);folders.add(0,"");
+        final String[] selected={folders.contains(folder)?folder:""};
+        EditText title=dialogInput(prior==null?GeckoListPolicy.hostLabel(uri):prior.title,"Name");
+        LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(16),dp(4),dp(16),dp(6));
+        wrap.addView(title,new LinearLayout.LayoutParams(-1,-2));
+        Button folderButton=button("Ordner: "+(selected[0].isEmpty()?"Lesezeichen":selected[0]),"Zielordner auswählen",()->{});
+        folderButton.setOnClickListener(v->{
+            String[] labels=new String[folders.size()];for(int i=0;i<folders.size();i++)labels[i]=folders.get(i).isEmpty()?"Lesezeichen (Hauptordner)":folders.get(i);
+            new AlertDialog.Builder(this).setTitle("Ordner auswählen").setItems(labels,(d,i)->{
+                selected[0]=folders.get(i);folderButton.setText("Ordner: "+labels[i]);
+            }).setNegativeButton("Abbrechen",null).show();
+        });
+        wrap.addView(folderButton,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(prior==null?"Lesezeichen speichern":"Lesezeichen bearbeiten").setView(wrap)
+            .setNegativeButton("Abbrechen",(d,i)->{if(returnToList)showBookmarks(folder);}).setPositiveButton("Speichern",null);
+        if(prior!=null)builder.setNeutralButton("Entfernen",(d,i)->{
+            new AlertDialog.Builder(this).setTitle("Lesezeichen entfernen?").setNegativeButton("Abbrechen",(d2,i2)->{if(returnToList)showBookmarks(folder);})
+                .setPositiveButton("Entfernen",(d2,i2)->{lists.remove(uri);toast("Lesezeichen entfernt.");if(returnToList)showBookmarks(folder);}).show();
+        });
+        AlertDialog dialog=builder.create();dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!lists.save(uri,title.getText().toString(),selected[0])){title.setError("Liste voll oder ungültiger Ordner.");return;}
+            dialog.dismiss();toast("Lesezeichen gespeichert.");if(returnToList)showBookmarks(selected[0]);
+        });
+    }
+    private void addFolderDialog(String folder){
+        EditText input=dialogInput("","Ordnername");LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(16),dp(4),dp(16),dp(4));wrap.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Neuer Ordner").setView(wrap)
+            .setNegativeButton("Abbrechen",(d,i)->showBookmarks(folder)).setPositiveButton("Anlegen",null).create();
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!lists.addFolder(folder,input.getText().toString())){input.setError("Name ungültig, vorhanden oder Ordnergrenze erreicht.");return;}
+            dialog.dismiss();showBookmarks(folder);
+        });
+    }
+    private void showBookmarks(String folder){
+        if(!lists.folderExists(folder))folder="";final String current=folder;
+        LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(4),dp(12),dp(4));
+        ScrollView scroll=new ScrollView(this);scroll.addView(rows);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(current.isEmpty()?"Lesezeichen":GeckoListPolicy.leaf(current)).setView(scroll)
+            .setNegativeButton("Schließen",null).create();
+        if(!current.isEmpty())rows.addView(button("‹ Übergeordneter Ordner","Übergeordneter Ordner",()->{dialog.dismiss();showBookmarks(GeckoListPolicy.parent(current));}));
+        rows.addView(button("+ Neuer Ordner","Ordner anlegen",()->{dialog.dismiss();addFolderDialog(current);}));
+        if(lists.canDeleteFolder(current))rows.addView(button("Leeren Ordner löschen","Ordner löschen",()->{
+            dialog.dismiss();new AlertDialog.Builder(this).setTitle("Leeren Ordner löschen?")
+                .setNegativeButton("Abbrechen",(d,i)->showBookmarks(current))
+                .setPositiveButton("Löschen",(d,i)->{lists.deleteFolder(current);showBookmarks(GeckoListPolicy.parent(current));}).show();
+        }));
+        List<String> children=GeckoListPolicy.children(current,lists.folders());
+        for(String child:children)rows.addView(button("▸ "+GeckoListPolicy.leaf(child),"Ordner öffnen",()->{dialog.dismiss();showBookmarks(child);}));
+        List<GeckoLists.Entry> entries=lists.at(current);
+        if(entries.isEmpty()&&children.isEmpty())rows.addView(homeText("Noch keine Lesezeichen",14,MUTED,false));
+        for(GeckoLists.Entry e:entries){
+            LinearLayout row=row();Button open=button(e.title,"Lesezeichen öffnen",()->{dialog.dismiss();navigate(e.url);});
+            open.setSingleLine(true);open.setEllipsize(TextUtils.TruncateAt.END);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
+            addButton(row,button("⋯","Lesezeichen bearbeiten, verschieben oder entfernen",()->{dialog.dismiss();editBookmark(e.url,e,current,true);}));
+            rows.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        }
+        dialog.show();
+    }
+    private void historySettings(){
+        boolean on=lists.historyEnabled();
+        new AlertDialog.Builder(this).setTitle("Verlauf speichern")
+            .setMessage(on?"Neue Besuche und lokale Adressvorschläge ausschalten? Bereits gespeicherte Webseiten bleiben bis zum Löschen erhalten.":"Nur bestätigte HTTPS-Webseiten-Herkünfte werden lokal gespeichert, ohne Pfade, Titel, Suchbegriffe, Anmeldeparameter oder Login-Domains. Keine Online-Vorschläge.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton(on?"Ausschalten":"Einschalten",(d,i)->{lists.setHistoryEnabled(!on);dismissSuggestions();toast(on?"Verlauf AUS":"Verlauf EIN");}).show();
+    }
+    private void confirmClearHistory(){
+        new AlertDialog.Builder(this).setTitle("Verlauf löschen?").setMessage("Nur der lokale Gecko-Verlauf wird gelöscht. Lesezeichen, Cookies und Website-Daten bleiben unverändert.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{lists.clearHistory();dismissSuggestions();toast("Verlauf gelöscht.");}).show();
+    }
+    private void showHistory(){
+        LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(12),dp(4),dp(12),dp(4));
+        ScrollView scroll=new ScrollView(this);scroll.addView(rows);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Verlauf · Webseiten").setView(scroll)
+            .setNeutralButton("Verlauf löschen",(d,i)->confirmClearHistory()).setNegativeButton("Schließen",null).create();
+        if(!lists.historyEnabled())rows.addView(button("Verlauf ist AUS · einstellen","Verlauf einstellen",()->{dialog.dismiss();historySettings();}));
+        List<String> items=lists.history();
+        if(items.isEmpty())rows.addView(homeText("Noch kein Verlauf",14,MUTED,false));
+        for(String origin:items)rows.addView(button(GeckoListPolicy.hostLabel(origin),"Webseite aus Verlauf öffnen",()->{dialog.dismiss();navigate(origin);}));
+        dialog.show();
     }
     private void showAbout(){
         new AlertDialog.Builder(this).setTitle("Rocky Gecko TEST")
@@ -460,8 +596,9 @@ public final class GeckoTestActivity extends Activity {
             .setPositiveButton("OK",null).show();
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);}
-    @Override protected void onPause(){foreground=false;if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){foreground=false;dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
+        if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
         if(toolbarHidden){showToolbar();return;}
         if(active!=null&&active.back){active.session.goBack();return;}
         if(active!=null&&active.opener!=null){close(active);return;}
