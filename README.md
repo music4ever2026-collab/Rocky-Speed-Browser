@@ -87,3 +87,6 @@ Der Menüpunkt zeigt „Desktop-Modus: EIN/AUS“ für den aktuellen Tab. Umscha
 
 ## Datenschutz / Privacy
 [Datenschutzerklärung (Deutsch / English)](PRIVACY.md) – Informationen über lokale Browserdaten, Websites, Suchmaschinen, Systemdienste und Entwicklerkontakt.
+
+### Downloads – Live-Status
+Rocky nutzt den Android-DownloadManager für die Übertragung. In Menü → Downloads werden laufende Aufträge alle 1,5 Sekunden im Vordergrund aktualisiert, inklusive geladener Größe, Gesamtgröße und Prozent, falls bekannt. Bei Pause wird der Android-Wartegrund angezeigt (Netz, WLAN oder Wiederholungsversuch); Android verwaltet die automatische Fortsetzung, ein manueller Fortsetzen-Befehl ist nicht Teil seiner öffentlichen API. Die native Benachrichtigung wird vom System gestaltet. Laufende Aufträge lassen sich nicht mehr versehentlich ausblenden; bereits ausgeblendete laufende Aufträge kann „Laufende wieder anzeigen“ wieder in Rocky aufnehmen. „Android-Downloads“ öffnet die Systemansicht, sofern das Gerät sie anbietet. Entfernen aus der Liste löscht weiterhin keine Dateien. Eigene lokale Zielordner und geprüfte Zwischendatei-Übergabe unverändert.

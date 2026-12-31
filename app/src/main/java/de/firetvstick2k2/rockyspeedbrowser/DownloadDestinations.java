@@ -103,6 +103,28 @@ final class DownloadDestinations {
         String ids=index();for(Job j:jobs())if(j.state!=DONE)ids=DownloadIndex.add(ids,j.id);
         prefs.edit().putString("ids",ids).apply();
     }
+    /** User-requested recovery of active jobs hidden from Rocky's index; only app-owned DM rows.
+     * This changes list metadata, never starts, cancels, resumes or removes a download. */
+    int restoreActive()throws IOException{
+        ArrayList<Long> active=new ArrayList<>();
+        DownloadManager dm=(DownloadManager)context.getSystemService(Context.DOWNLOAD_SERVICE);
+        try(Cursor c=dm.query(new DownloadManager.Query().setFilterByStatus(
+            DownloadManager.STATUS_PENDING|DownloadManager.STATUS_RUNNING|DownloadManager.STATUS_PAUSED))){
+            if(c==null)throw new IOException("Downloadliste nicht verfügbar");
+            while(c.moveToNext()&&active.size()<DownloadIndex.LIMIT){
+                long id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                int status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                if(id>0&&DownloadStatusPolicy.active(status))active.add(id);
+            }
+        }
+        synchronized(this){
+            String old=index(),ids=old;int changed=0;
+            // Keep the existing order for listed rows; restore previously hidden active IDs.
+            for(long id:active)if(!DownloadIndex.read(ids).contains(id)){ids=DownloadIndex.add(ids,id);changed++;}
+            if(!prefs.edit().putString("ids",ids).commit())throw new IOException("Liste konnte nicht gespeichert werden");
+            return changed;
+        }
+    }
     synchronized boolean hasPending(){for(Job j:jobs())if(j.state!=DONE)return true;return false;}
     synchronized boolean hasWork(){for(Job j:jobs())if(j.state==WAITING||j.state==COPYING)return true;return false;}
     synchronized boolean retry(long id,Folder folder){

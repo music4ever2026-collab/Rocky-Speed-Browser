@@ -66,6 +66,10 @@ public final class MainActivity extends Activity {
     private Button tabCount,restoreToolbar;
     private BrowserStore store;
     private DownloadDestinations destinations;
+    private final ExecutorService downloadUiWorker=Executors.newSingleThreadExecutor();
+    private final android.os.Handler downloadUiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private AlertDialog downloadDialog;
+    private Runnable downloadDialogTick;
     private final Runnable downloadPoll=new Runnable(){public void run(){if(foreground&&!destroyed&&destinations!=null&&destinations.hasWork()){destinations.pump();root.postDelayed(this,3000);}}};
     private BrowserPrivacySettings privacy;
     private CookieManager normalCookies;
@@ -1368,33 +1372,40 @@ public final class MainActivity extends Activity {
         boolean sourceReady(){return status==DownloadManager.STATUS_SUCCESSFUL;}
         boolean complete(){return job==null?sourceReady():job.state==DownloadDestinations.DONE;}
         String detail(android.content.Context context){
-            String state=status==DownloadManager.STATUS_PENDING?"Wartet":status==DownloadManager.STATUS_RUNNING?"Lädt":status==DownloadManager.STATUS_PAUSED?"Pausiert":complete()?"Fertig":status==DownloadManager.STATUS_FAILED?"Fehlgeschlagen":"Nicht mehr verfügbar";
+            String state=DownloadStatusPolicy.label(status,reason);
             if(job!=null){
                 if(job.state==DownloadDestinations.DONE)state="Fertig · "+job.label;
                 else if(job.state==DownloadDestinations.COPYING)state="Übergabe läuft · "+job.label;
-                else if(job.state==DownloadDestinations.ERROR)state="Übergabe/Download fehlgeschlagen · "+job.label;
+                else if(job.state==DownloadDestinations.ERROR&&sourceReady())state="Übergabe fehlgeschlagen · "+job.label;
+                else if(job.state==DownloadDestinations.ERROR)state+=" · "+job.label;
                 else if(sourceReady())state="Übergabe ausstehend · "+job.label;
                 else state+=" · "+job.label;
             }
-            if(status==DownloadManager.STATUS_FAILED&&reason==DownloadManager.ERROR_FILE_ALREADY_EXISTS)state="Name schon vorhanden · Download erneut starten";
             int pct=DownloadIndex.percent(bytes,total);
-            return state+(total>0?" · "+android.text.format.Formatter.formatFileSize(context,total):bytes>0?" · "+android.text.format.Formatter.formatFileSize(context,bytes):"")+(pct>=0&&!complete()?" · "+pct+" %":"");
+            String loaded=bytes>=0?android.text.format.Formatter.formatFileSize(context,bytes):"";
+            String full=total>0?android.text.format.Formatter.formatFileSize(context,total):"";
+            if(complete())return state+(full.isEmpty()?"":" · "+full);
+            if(!loaded.isEmpty()&&!full.isEmpty())return state+"\n"+loaded+" / "+full+(pct>=0?" · "+pct+" %":"");
+            if(!loaded.isEmpty())return state+"\n"+loaded+" geladen · Gesamtgröße unbekannt";
+            return state;
+
         }
     }
-    private List<DownloadRow> queryDownloads(){
+    private List<DownloadRow> queryDownloads()throws java.io.IOException{
         List<Long> ids=DownloadIndex.read(downloadIds());List<DownloadRow> rows=new ArrayList<>();
         if(ids.isEmpty())return rows;long[] keys=new long[ids.size()];for(int i=0;i<keys.length;i++)keys[i]=ids.get(i);
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         java.util.Map<Long,DownloadRow> byId=new java.util.HashMap<>();
         try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(keys))){
-            if(c!=null)while(c.moveToNext()){
+            if(c==null)throw new java.io.IOException("Downloadstatus nicht verfügbar");
+            while(c.moveToNext()){
                 DownloadRow r=new DownloadRow();r.id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
                 if(!ids.contains(r.id))continue;
                 r.title=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));r.mime=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
                 r.status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));r.reason=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));r.bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));r.total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
                 byId.put(r.id,r);
             }
-        }catch(Exception e){toast("Downloadstatus konnte nicht gelesen werden.");}
+        }catch(Exception e){throw new java.io.IOException("Downloadstatus konnte nicht gelesen werden.",e);}
         for(long id:ids){
             DownloadRow r=byId.get(id);
             if(r==null){r=new DownloadRow();r.id=id;r.title="Download nicht mehr verfügbar";r.total=-1;r.bytes=-1;}
@@ -1404,30 +1415,82 @@ public final class MainActivity extends Activity {
         }
         return rows;
     }
+    private void openAndroidDownloads(){
+        try{startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));}
+        catch(Exception e){toast("Android-Downloadansicht ist auf diesem Gerät nicht verfügbar.");}
+    }
     private void showDownloads(){
+        if(downloadDialog!=null&&downloadDialog.isShowing())return;
         LinearLayout body=line(true);body.setPadding(dp(12),dp(8),dp(12),dp(8));
-        body.addView(label("Downloads dieses Browsers ab dieser Version. Dateien bleiben beim Entfernen erhalten.",13,MUTED));
+        body.addView(label("Live-Status der Downloads dieses Browsers. Android verwaltet Übertragung und Wiederholungen; Ausblenden der Meldung ist kein Abbruch.",13,MUTED));
         EditText search=new EditText(this);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setSingleLine(true);search.setHint("Dateiname suchen");body.addView(search);
         Spinner filter=new Spinner(this);ArrayAdapter<String> types=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Alle","Videos","Audio","Bilder","Sonstige"});filter.setAdapter(types);body.addView(filter);
+        TextView timestamp=label("Status wird gelesen …",12,BLUE);body.addView(timestamp);
         ListView list=new ListView(this);body.addView(list,new LinearLayout.LayoutParams(-1,Math.max(dp(120),getResources().getDisplayMetrics().heightPixels/3)));
         List<DownloadRow> all=new ArrayList<>(),visible=new ArrayList<>();
+        List<String> shown=new ArrayList<>();
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<String>());
+        list.setAdapter(adapter);
         Runnable render=()->{
             visible.clear();List<String> labels=new ArrayList<>();
             for(DownloadRow row:all)if(DownloadIndex.matches(row.title,row.mime,filter.getSelectedItemPosition(),search.getText().toString())){
                 visible.add(row);labels.add((row.title==null?"Download":row.title)+"\n"+row.detail(this));
             }
-            list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels));
+            if(shown.equals(labels))return;
+            int first=list.getFirstVisiblePosition(),top=list.getChildCount()>0?list.getChildAt(0).getTop():0;
+            shown.clear();shown.addAll(labels);adapter.setNotifyOnChange(false);adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
+            if(!labels.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,labels.size()-1)),top);
         };
-        Runnable reload=()->{startDownloadPoll();all.clear();all.addAll(queryDownloads());render.run();};
-        LinearLayout downloadControls=line(false);addAction(downloadControls,button("Aktualisieren",reload));
-        if(destinations.hasPending())addAction(downloadControls,button("Offene Übergaben anzeigen",()->{destinations.restorePending();reload.run();}));
-        body.addView(horizontal(downloadControls));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(body).setNeutralButton("Zielordner",(d,w)->showDownloadFolderSettings()).setNegativeButton("Schließen",null).create();
+        final boolean[] reading={false},again={false};
+        Runnable reload=new Runnable(){@Override public void run(){
+            if(!foreground||destroyed||downloadDialog!=dialog||!dialog.isShowing())return;
+            if(reading[0]){again[0]=true;return;}reading[0]=true;
+            try{downloadUiWorker.execute(()->{
+                List<DownloadRow> result=null;
+                try{result=queryDownloads();}catch(Exception ignored){}
+                List<DownloadRow> current=result;
+                runOnUiThread(()->{
+                    reading[0]=false;
+                    if(destroyed||!foreground||downloadDialog!=dialog||!dialog.isShowing())return;
+                    if(current!=null){
+                        all.clear();all.addAll(current);render.run();
+                        timestamp.setText("Live · "+new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.GERMAN).format(new java.util.Date()));
+                    }else timestamp.setText("Status gerade nicht lesbar – vorherige Anzeige bleibt erhalten.");
+                    if(again[0]){again[0]=false;run();}
+                });
+            });}catch(RejectedExecutionException e){reading[0]=false;}
+        }};
+        Runnable tick=new Runnable(){@Override public void run(){
+            if(!foreground||destroyed||downloadDialog!=dialog||!dialog.isShowing())return;
+            reload.run();downloadUiHandler.postDelayed(this,1500);
+        }};
+        LinearLayout controls=line(false);addAction(controls,button("Aktualisieren",reload));addAction(controls,button("Android-Downloads",this::openAndroidDownloads));
+        Button restore=new Button(this);restore.setText("Laufende wieder anzeigen");restore.setAllCaps(false);restore.setTextColor(TEXT);restore.setBackground(box(PANEL,BLUE));restore.setMinHeight(dp(48));restore.setPadding(dp(13),0,dp(13),0);
+        restore.setOnClickListener(v->{
+            restore.setEnabled(false);
+            try{downloadUiWorker.execute(()->{
+                int recovered=-1;
+                try{destinations.restorePending();recovered=destinations.restoreActive();}catch(Exception ignored){}
+                int count=recovered;
+                runOnUiThread(()->{
+                    if(destroyed||downloadDialog!=dialog||!dialog.isShowing())return;
+                    restore.setEnabled(true);toast(count<0?"Laufende Downloads konnten nicht gelesen werden.":count==0?"Keine weiteren aktiven Downloads gefunden.":count+" aktive Downloads wieder in der Liste.");
+                    startDownloadPoll();reload.run();
+                });
+            });}catch(RejectedExecutionException e){restore.setEnabled(true);}
+        });
+        addAction(controls,restore);body.addView(horizontal(controls));
         search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(android.text.Editable e){}});
         filter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> v,View x,int i,long id){render.run();}public void onNothingSelected(AdapterView<?> v){}});
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(body).setNeutralButton("Zielordner",(d,w)->showDownloadFolderSettings()).setNegativeButton("Schließen",null).create();
         list.setOnItemClickListener((v,row,i,id)->{
             if(i<0||i>=visible.size())return;DownloadRow selected=visible.get(i);
             List<String> options=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
+            options.add("Status und Wartegrund");actions.add(()->{
+                new AlertDialog.Builder(this).setTitle(selected.title)
+                    .setMessage(selected.detail(this)+"\n\n"+(selected.complete()?"Die Datei ist vollständig verfügbar.":selected.sourceReady()&&selected.job!=null?"Der Android-Download ist fertig; die Übergabe an den Zielordner wird getrennt verwaltet.":DownloadStatusPolicy.explanation(selected.status,selected.reason)))
+                    .setPositiveButton("Schließen",(d,w)->reload.run()).setNeutralButton("Android-Downloads",(d,w)->openAndroidDownloads()).show();
+            });
             boolean apk=DownloadOpenPolicy.isApk(selected.title,selected.mime);
             if(selected.complete()||(!apk&&selected.sourceReady())){
                 options.add(apk?"APK installieren":selected.complete()?"Datei öffnen":"Zwischendatei öffnen");actions.add(()->openDownload(selected.id));
@@ -1442,12 +1505,25 @@ public final class MainActivity extends Activity {
                     }).show();
                 });
             }
-            options.add("Nur aus Liste entfernen");actions.add(()->new AlertDialog.Builder(this).setTitle("Listeneintrag entfernen?").setMessage("Die Datei bleibt erhalten. Ein laufender Download und seine Zielordner-Übergabe werden nicht abgebrochen.").setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
-                destinations.forgetFromList(selected.id);reload.run();
-            }).show());
-            new AlertDialog.Builder(this).setTitle(selected.title).setItems(options.toArray(new String[0]),(a,j)->actions.get(j).run()).show();
+            if(DownloadStatusPolicy.active(selected.status)){
+                options.add("Status jetzt aktualisieren");actions.add(reload);
+                options.add("Android-Downloads öffnen");actions.add(this::openAndroidDownloads);
+            }
+            // Never make the only action for a paused transfer 'remove'; avoid losing track
+            // of a still-active system download. Completed and terminal failed entries can be hidden.
+            if(!DownloadStatusPolicy.active(selected.status)){
+                options.add("Nur aus Liste entfernen");actions.add(()->new AlertDialog.Builder(this).setTitle("Listeneintrag entfernen?").setMessage("Die Datei bleibt erhalten. Ein eventuell noch laufender Download und seine Zielordner-Übergabe werden nicht abgebrochen.").setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
+                    destinations.forgetFromList(selected.id);reload.run();
+                }).show());
+            }
+            new AlertDialog.Builder(this).setTitle(selected.title).setItems(options.toArray(new String[0]),(d,j)->actions.get(j).run()).show();
         });
-        dialog.show();reload.run();
+        downloadDialog=dialog;downloadDialogTick=tick;
+        dialog.setOnDismissListener(d->{
+            downloadUiHandler.removeCallbacks(tick);
+            if(downloadDialog==dialog){downloadDialog=null;downloadDialogTick=null;}
+        });
+        dialog.show();startDownloadPoll();tick.run();
     }
     private void openDownload(long id){
         if(!DownloadIndex.read(downloadIds()).contains(id))return;
@@ -1517,14 +1593,14 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){++webContextGeneration;dismissAddressSuggestions();saveSession();foreground=false;if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
+    @Override protected void onPause(){++webContextGeneration;dismissAddressSuggestions();saveSession();foreground=false;if(downloadDialogTick!=null)downloadUiHandler.removeCallbacks(downloadDialogTick);if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
     @Override protected void onStop(){persistNormalCookies();super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
-    @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
+    @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(downloadDialogTick!=null){downloadUiHandler.removeCallbacks(downloadDialogTick);downloadUiHandler.post(downloadDialogTick);}if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){dismissAddressSuggestions();super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)dismissAddressSuggestions();}
     @Override protected void onDestroy(){
         dismissAddressSuggestions();
-        saveSession();persistNormalCookies();destroyed=true;dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
+        saveSession();persistNormalCookies();destroyed=true;downloadUiHandler.removeCallbacksAndMessages(null);if(downloadDialog!=null){downloadDialog.dismiss();downloadDialog=null;}downloadUiWorker.shutdownNow();dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }
 }

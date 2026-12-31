@@ -148,3 +148,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 ## 31.12.2026 – Gedrückthalten-Kontextmenü
 - [x] Normale Links und Bilder: explizite Download-Auswahl neben Öffnen/Kopieren, beide Ziele bei verlinkten Bildern separat. Vorhandener DownloadManager-/SAF-Pfad mit Bestätigung und Kollisionsschutz wiederverwendet; kein zusätzlicher Netzabruf durch das Menü, keine übergebenen Login-Cookies.
 - [ ] Automatischer Dev-CI-Build mit acht neuen Policy-Tests, signierte APK prüfen; echter Android-Test (Bild, Link, verlinktes Bild, Text markieren, Desktopmodus, eigener Downloadordner, privates Fenster) offen. Data-/Blob-Downloads bleiben außerhalb des Pakets.
+
+## 31.12.2026 – Downloads: echte Live-Statusanzeige
+- [x] #31 tatsächlich grün und ausgeliefert. Große Downloads im Alltag; Nutzer fragte nach Resume bei Android STATUS_PAUSED.
+- [x] DownloadManager-Status/Gründe, Bytes, Prozent, Zeitstempel; Live-Dialog im Vordergrund, workergebundene Abfrage, Such-/Scroll-Erhalt. Aktive Downloads nicht mehr ausblenden, frühere aktive IDs explizit wieder anzeigen, Android-Downloadansicht öffnen. Keine Datei-/Auftragslöschung, keine Änderungen an Übertragung oder Rechten.
+- [ ] #32 CI und echter Gerätetest mit großen Downloads und Netzpause. Echter Pause-/Resume-Handler nur mit eigenem sicheren Range-Backend als späteres Paket (nach Nutzerentscheidung); Android-Systemdienst hat keine öffentliche Resume-Methode.
