@@ -92,10 +92,17 @@ public final class GeckoTestActivity extends Activity {
     private void addButton(LinearLayout row,Button b){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.setMargins(0,0,dp(4),0);row.addView(b,lp);
     }
+    private void addToolbarButton(LinearLayout row,Button b){
+        // Equal shares: text/button minimums must never consume the address field.
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setSingleLine(true);b.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);
+        if(row.getChildCount()>0)lp.setMargins(dp(4),0,0,0);
+        row.addView(b,lp);
+    }
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private void buildUi(){
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
-        root.setSaveFromParentEnabled(false);
+        root.setSaveFromParentEnabled(false);root.setFocusableInTouchMode(true);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             if(android.os.Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
@@ -105,9 +112,9 @@ public final class GeckoTestActivity extends Activity {
         });
         chrome=new LinearLayout(this);chrome.setOrientation(LinearLayout.VERTICAL);chrome.setPadding(dp(5),dp(4),dp(5),dp(3));
         TextView heading=new TextView(this);heading.setText("ROCKY GECKO · TEST");heading.setTextColor(WARN);heading.setTextSize(15);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);chrome.addView(heading);
-        LinearLayout main=row();
-        addButton(main,button("⌂","Leere Startseite",()->navigate("about:blank")));
+        // The address bar occupies its own full-width row even on narrow screens.
         address=new EditText(this);address.setSingleLine(true);address.setSaveEnabled(false);
+        address.setSelectAllOnFocus(true);address.setContentDescription("Webadresse eingeben");
         address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -116,11 +123,14 @@ public final class GeckoTestActivity extends Activity {
         address.setOnEditorActionListener((v,action,event)->{
             if(action==EditorInfo.IME_ACTION_GO){submit();return true;}return false;
         });
-        main.addView(address,new LinearLayout.LayoutParams(0,dp(48),1));
-        addButton(main,button("↵","Adresse öffnen",this::submit));
-        addButton(main,button("+","Neuer Tab",this::newTab));
-        count=button("0","Tabs",this::showTabs);addButton(main,count);
-        chrome.addView(main);
+        LinearLayout.LayoutParams addressParams=new LinearLayout.LayoutParams(-1,dp(48));
+        addressParams.setMargins(0,dp(4),0,dp(4));chrome.addView(address,addressParams);
+        LinearLayout main=row();
+        addToolbarButton(main,button("⌂","Leere Startseite",()->navigate("about:blank")));
+        addToolbarButton(main,button("↵","Adresse öffnen",this::submit));
+        addToolbarButton(main,button("+","Neuer Tab",this::newTab));
+        count=button("0","Tabs",this::showTabs);addToolbarButton(main,count);
+        chrome.addView(main,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout nav=row();
         back=button("◀","Zurück",()->{if(active!=null&&active.back)active.session.goBack();});
         forward=button("▶","Vorwärts",()->{if(active!=null&&active.forward)active.session.goForward();});
@@ -129,10 +139,9 @@ public final class GeckoTestActivity extends Activity {
             if(t.loading){t.session.stop();t.loading=false;t.error="Angehalten";refresh(false);}
             else {t.error="";t.secure=false;t.session.reload();refresh(false);}
         });
-        addButton(nav,back);addButton(nav,forward);addButton(nav,reload);
-        addButton(nav,button("Uptodown","Uptodown öffnen",()->navigate("https://en.uptodown.com/")));
-        addButton(nav,button("☰","Information und Test",this::showMenu));
-        HorizontalScrollView navScroll=new HorizontalScrollView(this);navScroll.setHorizontalScrollBarEnabled(false);navScroll.addView(nav);chrome.addView(navScroll);
+        addToolbarButton(nav,back);addToolbarButton(nav,forward);addToolbarButton(nav,reload);
+        addToolbarButton(nav,button("☰","Menü",this::showMenu));
+        LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(-1,-2);navParams.topMargin=dp(4);chrome.addView(nav,navParams);
         status=new TextView(this);status.setTextSize(14);status.setTextColor(MUTED);status.setPadding(dp(4),dp(4),dp(4),dp(4));
         status.setMaxLines(3);chrome.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
@@ -140,7 +149,7 @@ public final class GeckoTestActivity extends Activity {
         web=new GeckoView(this);web.setAutofillEnabled(false);
         web.setSaveEnabled(false);web.setSaveFromParentEnabled(false);
         root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);root.requestApplyInsets();
+        setContentView(root);root.requestFocus();root.requestApplyInsets();
     }
     private boolean live(Tab t){return !destroyed&&tabs.contains(t);}
     private void toast(String msg){if(!destroyed)Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
@@ -148,11 +157,12 @@ public final class GeckoTestActivity extends Activity {
         String uri=NavigationPolicy.typed(address.getText().toString());
         if(uri==null){toast("Nur gültige HTTPS-Adressen eingeben.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
-        address.clearFocus();navigate(uri);
+        root.requestFocus();navigate(uri);
     }
     private void navigate(String uri){
         Tab t=active;
         if(t==null||!t.session.isOpen()||!NavigationPolicy.allowed(uri))return;
+        if(address.hasFocus())root.requestFocus();
         t.error="";t.loading=true;t.secure=false;t.progress=0;t.securityOrigin="";
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
@@ -170,7 +180,7 @@ public final class GeckoTestActivity extends Activity {
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
         if(web.getSession()!=null&&web.getSession()!=t.session)web.releaseSession();
-        attachSelected(t);address.clearFocus();refresh(true);
+        attachSelected(t);if(address.hasFocus())root.requestFocus();refresh(true);
     }
     private void attachSelected(Tab t){
         if(!live(t)||active!=t||!t.session.isOpen())return;
@@ -193,7 +203,8 @@ public final class GeckoTestActivity extends Activity {
         if(destroyed||status==null)return;
         count.setText(Integer.toString(tabs.size()));
         Tab t=active;if(t==null)return;
-        if(updateAddress)address.setText(t.uri);
+        // A navigation callback must not overwrite an address the user is typing.
+        if(updateAddress&&!address.hasFocus())address.setText(t.uri);
         back.setEnabled(t.back);forward.setEnabled(t.forward);
         reload.setText(t.loading?"■":"↻");
         progress.setProgress(t.progress);progress.setVisibility(t.loading?View.VISIBLE:View.GONE);
@@ -318,13 +329,17 @@ public final class GeckoTestActivity extends Activity {
         dialog.show();
     }
     private void showMenu(){
-        String[] entries={"Über diese Testversion","Gecko-Lizenzen (lokal)","Gecko-Buildinformationen (lokal)","Tab schließen"};
+        String[] entries={"Google Passwortmanager","Uptodown öffnen","Über diese Testversion","Gecko-Lizenzen (lokal)","Gecko-Buildinformationen (lokal)","Tab schließen"};
         new AlertDialog.Builder(this).setTitle("Rocky Gecko TEST").setItems(entries,(d,i)->{
-            if(i==0)new AlertDialog.Builder(this).setTitle("Gecko 162.0.2 – Test")
-                .setMessage("Separat installierbarer ARM64-Prototyp mit Mozilla GeckoView. Nur HTTPS. Keine Verbindung zu Chrome, Rocky-WebView-Daten oder Android-Konten. Kein eigener Passwortspeicher oder Passwortimport. Google-Anmeldung ist nicht vorab bestätigt. Nutze dies nur für den vereinbarten Kompatibilitätstest; noch kein Ersatz für den regulären Browser.\n\nGecko MPL 2.0, exakter Quellstand:\nhttps://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45\nEigener Rocky-Code GPL-3.0-only.")
+            // Official Google page, opened only by the explicit menu selection.
+            // No native credential UI, password extraction, import or storage.
+            if(i==0)navigate("https://passwords.google.com/");
+            else if(i==1)navigate("https://en.uptodown.com/");
+            else if(i==2)new AlertDialog.Builder(this).setTitle("Gecko 162.0.2 – Test")
+                .setMessage("Separat installierbarer ARM64-Prototyp mit Mozilla GeckoView. Nur HTTPS. Keine Verbindung zu Chrome, Rocky-WebView-Daten oder Android-Konten. Kein eigener Passwortspeicher oder Passwortimport. Google-Anmeldung auf Uptodown wurde im ersten Gerätetest bestätigt. Andere Dienste sind noch offen. Google Passwortmanager öffnet die offizielle Webseite; Google entscheidet über Anmeldung und Entsperrung. Noch kein Ersatz für den regulären Browser.\n\nGecko MPL 2.0, exakter Quellstand:\nhttps://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45\nEigener Rocky-Code GPL-3.0-only.")
                 .setPositiveButton("OK",null).show();
-            else if(i==1)navigate("about:license");
-            else if(i==2)navigate("about:buildconfig");
+            else if(i==3)navigate("about:license");
+            else if(i==4)navigate("about:buildconfig");
             else if(active!=null)close(active);
         }).show();
     }
