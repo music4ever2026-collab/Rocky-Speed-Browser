@@ -37,6 +37,15 @@ public final class GeckoTestActivity extends Activity {
     private EditText address;
     private SearchEngine searchEngine=SearchEngine.GOOGLE;
     private GeckoLists lists;
+    private GeckoDownloads downloads;
+    private AlertDialog downloadPrompt,downloadListDialog;
+    private Tab downloadPromptOwner;
+    private ListView downloadListView;
+    private ArrayAdapter<String> downloadAdapter;
+    private List<GeckoDownloads.Job> displayedDownloads=new ArrayList<>();
+    private List<String> displayedDownloadLabels=new ArrayList<>();
+    private final android.os.Handler downloadUi=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable downloadTick=this::refreshDownloads;
     private ScrollView suggestions;
     private LinearLayout suggestionRows;
     private boolean changingAddress;
@@ -68,7 +77,7 @@ public final class GeckoTestActivity extends Activity {
 
     @Override public void onCreate(Bundle ignored) {
         super.onCreate(ignored);
-        lists=new GeckoLists(this);
+        lists=new GeckoLists(this);downloads=new GeckoDownloads(this);
         searchEngine=SearchEngine.fromId(getSharedPreferences("gecko-browser-settings",MODE_PRIVATE).getString("search-engine","GOOGLE"));
         buildUi();
         try {
@@ -304,7 +313,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void select(Tab t){
         if(!live(t))return;
-        if(active!=t)closeFind();
+        if(active!=t){closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -319,6 +328,7 @@ public final class GeckoTestActivity extends Activity {
     private void close(Tab t){
         if(!live(t))return;
         if(findOwner==t)closeFind();
+        if(downloadPrompt!=null&&downloadPromptOwner==t)downloadPrompt.dismiss();
         if(popupDialog!=null&&popupOwner==t)popupDialog.dismiss();
         int idx=tabs.indexOf(t);boolean selected=t==active;
         if(web.getSession()==t.session)web.releaseSession();
@@ -506,6 +516,7 @@ public final class GeckoTestActivity extends Activity {
             }
         });
         t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
+            @Override public void onExternalResponse(GeckoSession session,WebResponse response){requestDownload(t,response);}
             @Override public void onTitleChange(GeckoSession s,String title){
                 if(live(t)){t.title=title==null?"Tab":title.substring(0,Math.min(title.length(),100));if(active==t)refresh(false);}
             }
@@ -564,7 +575,7 @@ public final class GeckoTestActivity extends Activity {
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Lokale Website-Daten werden dabei nicht gelöscht.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
-                closeFind();if(popupDialog!=null)popupDialog.dismiss();
+                closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
                 active=null;newTab();
@@ -572,6 +583,103 @@ public final class GeckoTestActivity extends Activity {
     }
     private void menuAction(PopupMenu m,String title,boolean enabled,Runnable run){
         m.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{run.run();return true;});
+    }
+    private void requestDownload(Tab owner,WebResponse response){
+        if(response==null||response.body==null)return;
+        if(!live(owner)||active!=owner||!foreground||downloadPrompt!=null){
+            downloads.discard(response.body);return;
+        }
+        if(!GeckoDownloadPolicy.accepts(response.uri,response.isSecure,response.statusCode)){
+            downloads.discard(response.body);toast("Download blockiert: keine vollständige sichere HTTPS-Antwort.");return;
+        }
+        if(!GeckoDownloads.supported()){
+            downloads.discard(response.body);toast("Gecko-Testdownloads benötigen derzeit Android 10 oder neuer.");return;
+        }
+        long length=GeckoDownloadPolicy.contentLength(response.headers);
+        if(!downloads.canStart()||length>GeckoDownloadPolicy.HARD_LIMIT){
+            downloads.discard(response.body);toast("Download-Grenze erreicht. Maximal zwei gleichzeitig und 4 GB je Datei.");return;
+        }
+        String type=GeckoDownloadPolicy.header(response.headers,"Content-Type");
+        String name=GeckoDownloadPolicy.fileName(response.uri,GeckoDownloadPolicy.header(response.headers,"Content-Disposition"),type);
+        String mime=GeckoDownloadPolicy.mime(type,name);
+        final boolean[] handed={false};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Download speichern?")
+            .setMessage(name+"\n"+GeckoDownloadPolicy.bytes(length)+"\nQuelle: "+NavigationPolicy.displayHost(response.uri)+"\n\nSpeichern im Android-Ordner Downloads. Datei wird nicht automatisch geöffnet oder installiert.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(d,i)->{
+                if(!live(owner)||active!=owner||!foreground)return;
+                try{
+                    response.setReadTimeoutMillis(30_000);
+                    handed[0]=downloads.start(name,mime,length,response.body);
+                }catch(RuntimeException ignored){}
+                if(handed[0]){toast("Download gestartet.");root.post(()->{if(!destroyed&&foreground)showDownloads();});}
+                else toast("Download konnte nicht gestartet werden.");
+            }).create();
+        downloadPrompt=dialog;downloadPromptOwner=owner;
+        dialog.setOnDismissListener(d->{
+            if(!handed[0])downloads.discard(response.body);
+            if(downloadPrompt==dialog){downloadPrompt=null;downloadPromptOwner=null;}
+        });
+        dialog.show();
+    }
+    private void showDownloads(){
+        if(destroyed)return;
+        if(!GeckoDownloads.supported()){
+            new AlertDialog.Builder(this).setTitle("Downloads").setMessage("Native Gecko-Downloads sind in diesem Test ab Android 10 verfügbar. Speicherwahl für ältere Android-Versionen folgt.").setPositiveButton("OK",null).show();return;
+        }
+        if(downloadListDialog!=null&&downloadListDialog.isShowing()){refreshDownloads();return;}
+        downloadListView=new ListView(this);downloadAdapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
+        downloadListView.setAdapter(downloadAdapter);
+        downloadListView.setOnItemClickListener((parent,view,position,id)->{
+            if(position>=0&&position<displayedDownloads.size())showDownloadActions(displayedDownloads.get(position));
+        });
+        LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(8),dp(4),dp(8),0);
+        wrap.addView(homeText("Android-Ordner Downloads · maximal 2 gleichzeitig",13,MUTED,false));
+        wrap.addView(downloadListView,new LinearLayout.LayoutParams(-1,Math.min(dp(420),Math.max(dp(180),root.getHeight()/2))));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(wrap)
+            .setNegativeButton("Schließen",null).create();
+        downloadListDialog=dialog;displayedDownloadLabels=new ArrayList<>();displayedDownloads=new ArrayList<>();
+        dialog.setOnDismissListener(d->{
+            downloadUi.removeCallbacks(downloadTick);
+            if(downloadListDialog==dialog){downloadListDialog=null;downloadListView=null;downloadAdapter=null;displayedDownloads=new ArrayList<>();displayedDownloadLabels=new ArrayList<>();}
+        });
+        dialog.show();refreshDownloads();
+    }
+    private void refreshDownloads(){
+        downloadUi.removeCallbacks(downloadTick);
+        if(destroyed||!foreground||downloadListDialog==null||!downloadListDialog.isShowing()||downloadAdapter==null||downloadListView==null)return;
+        List<GeckoDownloads.Job> now=downloads.snapshot();List<String> labels=new ArrayList<>();
+        for(GeckoDownloads.Job job:now)labels.add(job.label());
+        if(labels.isEmpty())labels.add("Noch keine Downloads.");
+        if(!labels.equals(displayedDownloadLabels)){
+            int first=downloadListView.getFirstVisiblePosition();View top=downloadListView.getChildAt(0);int offset=top==null?0:top.getTop();
+            downloadAdapter.setNotifyOnChange(false);downloadAdapter.clear();downloadAdapter.addAll(labels);downloadAdapter.notifyDataSetChanged();
+            downloadListView.setSelectionFromTop(Math.min(first,Math.max(0,labels.size()-1)),offset);
+            displayedDownloadLabels=labels;
+        }
+        displayedDownloads=now;downloadUi.postDelayed(downloadTick,1000);
+    }
+    private void showDownloadActions(GeckoDownloads.Job job){
+        if(!downloads.snapshot().contains(job))return;
+        GeckoDownloads.State state=job.state.get();
+        if(state==GeckoDownloads.State.RUNNING){
+            new AlertDialog.Builder(this).setTitle(job.name).setMessage(job.label()+"\n\nAbbrechen beendet den Download und verwirft nur dessen unvollständige Kopie. Kein manuelles Fortsetzen in dieser Testversion.")
+                .setNegativeButton("Weiterladen",null).setPositiveButton("Abbrechen",(d,i)->{downloads.cancel(job);refreshDownloads();}).show();
+        }else if(state==GeckoDownloads.State.SAVING){
+            toast("Datei wird gerade fertig gespeichert.");
+        }else if(state==GeckoDownloads.State.COMPLETE){
+            new AlertDialog.Builder(this).setTitle(job.name).setItems(new String[]{"Öffnen","Aus Liste entfernen (Datei behalten)"},(d,i)->{
+                if(i==0)openDownload(job);else {downloads.remove(job);refreshDownloads();}
+            }).setNegativeButton("Schließen",null).show();
+        }else{
+            new AlertDialog.Builder(this).setTitle(job.name).setMessage(job.label()+"\nDatei bei Bedarf erneut über die Webseite herunterladen.")
+                .setNegativeButton("Schließen",null).setPositiveButton("Aus Liste entfernen",(d,i)->{downloads.remove(job);refreshDownloads();}).show();
+        }
+    }
+    private void openDownload(GeckoDownloads.Job job){
+        if(job.state.get()!=GeckoDownloads.State.COMPLETE||job.uri==null)return;
+        android.content.Intent open=new android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(job.uri,job.mime)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivity(open);}catch(RuntimeException e){toast("Datei nicht verfügbar oder keine passende App. Prüfe den Ordner Downloads.");}
     }
     private void showMenu(View anchor){
         dismissSuggestions();Tab t=active;boolean opened=t!=null&&t.session.isOpen();
@@ -585,6 +693,7 @@ public final class GeckoTestActivity extends Activity {
         menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
         menuAction(m,"Lesezeichen",true,()->showBookmarks(""));
         menuAction(m,"Verlauf",true,this::showHistory);
+        menuAction(m,"Downloads",true,this::showDownloads);
         menuAction(m,"Google Passwortmanager",opened,()->navigate("https://passwords.google.com/"));
         boolean page=opened&&!t.loading&&t.error.isEmpty()&&NavigationPolicy.https(t.uri)!=null;
         menuAction(m,"Desktop-Modus: "+(opened&&desktop(t)?"EIN":"AUS"),page,this::toggleDesktop);
@@ -704,8 +813,8 @@ public final class GeckoTestActivity extends Activity {
             .setNegativeButton("Lizenzen",(d,i)->navigate("about:license"))
             .setPositiveButton("OK",null).show();
     }
-    @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);}
-    @Override protected void onPause(){foreground=false;closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
+    @Override protected void onPause(){foreground=false;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
         if(findOwner!=null){closeFind();return;}
@@ -715,7 +824,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        closeFind();destroyed=true;if(popupDialog!=null)popupDialog.dismiss();
+        closeFind();destroyed=true;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;super.onDestroy();
