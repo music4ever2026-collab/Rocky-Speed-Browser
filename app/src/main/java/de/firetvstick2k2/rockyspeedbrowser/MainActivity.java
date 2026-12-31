@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService downloadUiWorker=Executors.newSingleThreadExecutor();
     private final android.os.Handler downloadUiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private AlertDialog downloadDialog;
+    private AlertDialog externalWebDialog;
     private Runnable downloadDialogTick;
     private final Runnable downloadPoll=new Runnable(){public void run(){if(foreground&&!destroyed&&destinations!=null&&destinations.hasWork()){destinations.pump();root.postDelayed(this,3000);}}};
     private BrowserPrivacySettings privacy;
@@ -689,7 +690,7 @@ public final class MainActivity extends Activity {
     }
     private void switchTab(int index){switchTab(index,true);}
     private void switchTab(int index,boolean loadPending){
-        dismissAddressSuggestions();
+        dismissExternalWeb();dismissAddressSuggestions();
         if(index<0||index>=tabs.size())return;
         ++webContextGeneration;
         if(pullHost!=null)pullHost.cancelGesture();
@@ -813,6 +814,24 @@ public final class MainActivity extends Activity {
         }
         return false;
     }
+    // An Android app link may advertise a normal HTTPS webpage. Show its actual
+    // host, keep navigation in Rocky and require a fresh, explicit confirmation.
+    private void offerExternalWeb(Tab t, WebView w, String target){
+        if(externalWebDialog!=null||clearingData||isFinishing()||customView!=null)return;
+        java.net.URI uri=BrowserPolicy.webUri(target);
+        if(uri==null||!"https".equalsIgnoreCase(uri.getScheme()))return;
+        long epoch=t.epoch;
+        String page=w.getUrl();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Webseite in Rocky öffnen?")
+            .setMessage("Dieser Link möchte eine andere App öffnen. Stattdessen die HTTPS-Webseite öffnen?\n\n"+uri.getHost()+(uri.getPort()==-1?"":":"+uri.getPort()))
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Webseite öffnen",(d,i)->{
+                if(foreground&&!clearingData&&t==active()&&live(t,w)&&t.epoch==epoch&&java.util.Objects.equals(page,w.getUrl()))navigate(target);
+            }).create();
+        externalWebDialog=dialog;
+        dialog.setOnDismissListener(d->{if(externalWebDialog==dialog)externalWebDialog=null;});
+        dialog.show();
+    }
+    private void dismissExternalWeb(){if(externalWebDialog!=null){externalWebDialog.dismiss();externalWebDialog=null;}}
     private void navigate(String url){
         dismissAddressSuggestions();
         Tab t=active();if(t==null||BrowserPolicy.webUri(url)==null)return;
@@ -841,7 +860,14 @@ public final class MainActivity extends Activity {
         w.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
                 if(live(t,v)&&req.isForMainFrame()){cancelReconnect(t);checkMediaOrigin(t,req.getUrl().toString());}
-                if(BrowserPolicy.webUri(req.getUrl().toString())==null){if(req.isForMainFrame()&&t==active())toast("Externes Protokoll nicht automatisch geöffnet.");return true;}
+                if(BrowserPolicy.webUri(req.getUrl().toString())==null){
+                    if(req.isForMainFrame()&&t==active()&&live(t,v)&&foreground){
+                        String alternative=WebLinkFallback.httpsAlternative(req.getUrl().toString());
+                        if(alternative!=null&&(req.hasGesture()||req.isRedirect()))offerExternalWeb(t,v,alternative);
+                        else {String scheme=req.getUrl().getScheme();toast("Kein sicherer Webseiten-Link verfügbar"+(scheme!=null&&scheme.matches("[A-Za-z][A-Za-z0-9+.-]{0,23}")?" ("+scheme+")":"")+". Adresse direkt öffnen.");}
+                    }
+                    return true;
+                }
                 if(live(t,v)&&req.isForMainFrame()&&!ReconnectPolicy.samePage(t.url,req.getUrl().toString()))prepareAutofillForNavigation(t,false);
                 return false;
             }
@@ -1593,13 +1619,13 @@ public final class MainActivity extends Activity {
         if(customView!=null){hideCustom();return;}if(compactRow.getVisibility()!=View.VISIBLE){showToolbar();return;}if(findBar.getVisibility()==View.VISIBLE){closeFind();return;}Tab t=active();if(t!=null&&t.web!=null&&t.web.canGoBack()){historyPage(false);return;}
         saveSession();super.onBackPressed();
     }
-    @Override protected void onPause(){++webContextGeneration;dismissAddressSuggestions();saveSession();foreground=false;if(downloadDialogTick!=null)downloadUiHandler.removeCallbacks(downloadDialogTick);if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
+    @Override protected void onPause(){dismissExternalWeb();++webContextGeneration;dismissAddressSuggestions();saveSession();foreground=false;if(downloadDialogTick!=null)downloadUiHandler.removeCallbacks(downloadDialogTick);if(pullHost!=null)pullHost.cancelGesture();if(root!=null)root.removeCallbacks(downloadPoll);cancelSource();Tab t=active();cancelReconnect(t);if(t!=null&&t.web!=null&&!PictureInPicturePolicy.keepPlayingOnPause(pipRequested,isInPictureInPictureMode(),customView!=null))t.web.onPause();persistNormalCookies();super.onPause();}
     @Override protected void onStop(){persistNormalCookies();super.onStop();if(pipSession){pipSession=false;pipRequested=false;Tab t=active();if(t!=null&&t.web!=null)t.web.onPause();hideCustom();}}
     @Override protected void onResume(){super.onResume();foreground=true;startDownloadPoll();if(downloadDialogTick!=null){downloadUiHandler.removeCallbacks(downloadDialogTick);downloadUiHandler.post(downloadDialogTick);}if(!isInPictureInPictureMode()){pipSession=false;pipRequested=false;}Tab t=active();if(t!=null&&t.web!=null)t.web.onResume();syncAutofill();}
     @Override public void onConfigurationChanged(Configuration c){dismissAddressSuggestions();super.onConfigurationChanged(c);if(pullHost!=null)pullHost.cancelGesture();root.requestApplyInsets();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused)dismissAddressSuggestions();}
     @Override protected void onDestroy(){
-        dismissAddressSuggestions();
+        dismissExternalWeb();dismissAddressSuggestions();
         saveSession();persistNormalCookies();destroyed=true;downloadUiHandler.removeCallbacksAndMessages(null);if(downloadDialog!=null){downloadDialog.dismiss();downloadDialog=null;}downloadUiWorker.shutdownNow();dataGeneration++;if(dataDialog!=null){dataDialog.dismiss();dataDialog=null;}cancelSource();sourceExecutor.shutdownNow();bookmarkImportWorker.shutdownNow();cancelFile();hideCustom();
         for(Tab t:new ArrayList<>(tabs))dispose(t);tabs.clear();super.onDestroy();
     }

@@ -7,7 +7,7 @@ Rocky Speed Browser ist ein separates Projekt. Rocky Media Center und Rocky Brow
 
 ## Open Source
 
-Die eigenen Programmquellen von Rocky Speed Browser stehen unter **GNU GPL-3.0-only** ([Lizenztext](LICENSE)). Die exakten Quellstände und Buildskripte gehören zu den GitHub-Release-Tags. Drittanbieterbestandteile behalten ihre eigenen Lizenzbedingungen; für das Entwicklerporträt gilt die separate Erlaubnis zur unveränderten Weitergabe mit der App und ihrem zugehörigen Quellcode, siehe [Lizenz- und Rechtehinweise](docs/LICENSING.md). Für F-Droid ist NonFreeAssets vorgesehen; die Einreichung dort ist noch offen. Uptodown: 0.1.26 eingereicht, redaktionelle Prüfung läuft.
+Die eigenen Programmquellen von Rocky Speed Browser stehen unter **GNU GPL-3.0-only** ([Lizenztext](LICENSE)). Die exakten Quellstände und Buildskripte gehören zu den GitHub-Release-Tags. Drittanbieterbestandteile behalten ihre eigenen Lizenzbedingungen; für das Entwicklerporträt gilt die separate Erlaubnis zur unveränderten Weitergabe mit der App und ihrem zugehörigen Quellcode, siehe [Lizenz- und Rechtehinweise](docs/LICENSING.md). Für F-Droid ist NonFreeAssets vorgesehen; die Einreichung dort ist noch offen. Uptodown: [0.1.26 veröffentlicht](https://rocky-speed-browser.en.uptodown.com/android) (31.12.2026).
 
 F-Droid-Aufnahme: [Build-Anleitung, Metadaten und Antragsentwurf](docs/FDROID.md). Noch nicht eingereicht oder unabhängig durch F-Droid gebaut.
 
@@ -90,3 +90,6 @@ Der Menüpunkt zeigt „Desktop-Modus: EIN/AUS“ für den aktuellen Tab. Umscha
 
 ### Downloads – Live-Status
 Rocky nutzt den Android-DownloadManager für die Übertragung. In Menü → Downloads werden laufende Aufträge alle 1,5 Sekunden im Vordergrund aktualisiert, inklusive geladener Größe, Gesamtgröße und Prozent, falls bekannt. Bei Pause wird der Android-Wartegrund angezeigt (Netz, WLAN oder Wiederholungsversuch); Android verwaltet die automatische Fortsetzung, ein manueller Fortsetzen-Befehl ist nicht Teil seiner öffentlichen API. Die native Benachrichtigung wird vom System gestaltet. Laufende Aufträge lassen sich nicht mehr versehentlich ausblenden; bereits ausgeblendete laufende Aufträge kann „Laufende wieder anzeigen“ wieder in Rocky aufnehmen. „Android-Downloads“ öffnet die Systemansicht, sofern das Gerät sie anbietet. Entfernen aus der Liste löscht weiterhin keine Dateien. Eigene lokale Zielordner und geprüfte Zwischendatei-Übergabe unverändert.
+
+### App-Links als Webseite öffnen
+Wenn ein Suchergebnis einen Android-App-Link (`intent://`) mit einer gültigen HTTPS-Webalternative anbietet, kann Rocky diese nach Bestätigung im selben Tab öffnen. Externe Apps werden nicht automatisch gestartet; HTTP-Fallbacks, unbekannte Protokolle und ungültige Ziele bleiben gesperrt. Die Anzeige nennt den Zielhost. Ohne HTTPS-Alternative die normale Webseitenadresse eingeben. Gerätetest offen.

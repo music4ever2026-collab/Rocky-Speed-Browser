@@ -153,3 +153,8 @@ Ziel: eigenständiger, schneller und schlanker mobiler Browser, besonders für S
 - [x] #31 tatsächlich grün und ausgeliefert. Große Downloads im Alltag; Nutzer fragte nach Resume bei Android STATUS_PAUSED.
 - [x] DownloadManager-Status/Gründe, Bytes, Prozent, Zeitstempel; Live-Dialog im Vordergrund, workergebundene Abfrage, Such-/Scroll-Erhalt. Aktive Downloads nicht mehr ausblenden, frühere aktive IDs explizit wieder anzeigen, Android-Downloadansicht öffnen. Keine Datei-/Auftragslöschung, keine Änderungen an Übertragung oder Rechten.
 - [ ] #32 CI und echter Gerätetest mit großen Downloads und Netzpause. Echter Pause-/Resume-Handler nur mit eigenem sicheren Range-Backend als späteres Paket (nach Nutzerentscheidung); Android-Systemdienst hat keine öffentliche Resume-Methode.
+
+## 31.12.2026 – Suchergebnisse / Android-App-Links (Standardbrowser)
+- [x] Screenshot: Google-Suchergebnis HBO Max, Meldung „Externes Protokoll nicht automatisch geöffnet“. Bestehender WebView-Callback blockiert sämtliche Nicht-HTTP(S)-Navigationen; konkreter URI-Typ am Gerät noch nicht erfasst.
+- [x] Begrenzte Auswertung dokumentierter `intent://`-Webalternativen (`S.browser_fallback_url`, ausdrücklich `scheme=https`); nur nach bestätigter aktiver Hauptframe-Geste/Redirect, Zielhost im Dialog, normaler HTTPS-Navigationspfad. Kein Intent-Dispatch und keine TLS-/HTTP-/Privatmodus-Änderung.
+- [ ] Automatische Dev-CI prüfen (6 zusätzliche Policy-Tests); Gerät: Google organische und gesponserte Links, HBO Max, Abbrechen, Links ohne HTTPS-Alternative. Wenn weiterhin blockiert, URI-Schema sicher ermitteln (keine Zugangsdaten/Token erfassen). Gecko-Paket separat.
