@@ -12,4 +12,5 @@ public class NavigationPolicyTest {
     @Test public void noInvalidPortOrEscapes(){ assertFalse(NavigationPolicy.allowed("https://example.org:65536"));assertFalse(NavigationPolicy.allowed("https://example.org\\@evil.example"));assertFalse(NavigationPolicy.allowed("https://example.org\n/")); }
     @Test public void originOmitsSecretsAndPath(){ assertEquals("https://example.org:8443",NavigationPolicy.origin("https://EXAMPLE.org:8443/callback?code=secret#token")); }
     @Test public void explicitLocalPages(){ assertTrue(NavigationPolicy.allowed("about:blank"));assertTrue(NavigationPolicy.allowed("about:license"));assertTrue(NavigationPolicy.allowed("about:buildconfig"));assertFalse(NavigationPolicy.allowed("about:debugging")); }
+    @Test public void visibleAddressHidesPrivateParametersAndPaths(){assertEquals("https://passwords.google.com",NavigationPolicy.visibleAddress("https://passwords.google.com/password/example?token=placeholder"));assertEquals("",NavigationPolicy.visibleAddress("about:blank"));assertEquals("about:license",NavigationPolicy.visibleAddress("about:license"));assertEquals("",NavigationPolicy.visibleAddress("http://example.org"));}
 }

@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- No Android account access, no private-files permission, no install permission.
          GeckoView contributes its normal engine permissions and child processes. -->
-    <application android:label="Rocky Gecko TEST" android:icon="@drawable/gecko_test_icon"
+    <application android:label="Rocky Gecko TEST" android:icon="@drawable/gecko_mascot"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">

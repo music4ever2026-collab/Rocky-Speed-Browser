@@ -34,6 +34,12 @@ final class NavigationPolicy {
         String host = u.getHost().toLowerCase(Locale.ROOT);
         return "https://" + host + (u.getPort() != -1 && u.getPort() != 443 ? ":" + u.getPort() : "");
     }
+    /** On an unfocused address bar, never expose query, fragment or private path. */
+    static String visibleAddress(String raw) {
+        if ("about:blank".equals(raw)) return "";
+        if ("about:license".equals(raw)||"about:buildconfig".equals(raw)) return raw;
+        return origin(raw);
+    }
     static String displayHost(String raw) {
         String origin = origin(raw);
         return origin.isEmpty() ? (allowed(raw) ? "Lokale Browserseite" : "Unbekannte Herkunft") : origin;
