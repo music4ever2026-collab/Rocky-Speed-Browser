@@ -45,7 +45,8 @@ public final class GeckoTestActivity extends Activity {
     private String lastTabState;
     private GeckoLists lists;
     private GeckoDownloads downloads;
-    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog;
+    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog;
+    private Tab contextOwner;
     private static final int BOOKMARK_IMPORT_REQUEST=731;
     private final java.util.concurrent.ExecutorService bookmarkImportWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private boolean bookmarkImportBusy;
@@ -416,7 +417,7 @@ public final class GeckoTestActivity extends Activity {
         return live(t)&&active==t&&foreground&&t.session.isOpen()
             &&web.getSession()==t.session&&t.secure&&t.error.isEmpty()
             &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
-            &&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null;
+            &&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null&&contextDialog==null;
     }
     private void requestEngineExit(Tab t){
         if(t!=null&&t.session.isOpen())try{t.session.exitFullScreen();}catch(RuntimeException ignored){}
@@ -482,7 +483,7 @@ public final class GeckoTestActivity extends Activity {
             &&t.scrollY<=0&&!t.loading&&t.error.isEmpty()&&t.secure
             &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
             &&findOwner==null&&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null
-            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&!address.hasFocus();
+            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&contextDialog==null&&!address.hasFocus();
     }
     private void showPullHint(boolean visible){
         if(pullHint!=null)pullHint.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -609,7 +610,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -632,6 +633,7 @@ public final class GeckoTestActivity extends Activity {
         if(!live(t))return;
         if(fullscreen.owner()==t)exitFullscreen(t,true);
         if(findOwner==t)closeFind();
+        if(contextOwner==t)dismissContextMenu();
         if(downloadPrompt!=null&&downloadPromptOwner==t)downloadPrompt.dismiss();
         if(popupDialog!=null&&popupOwner==t)popupDialog.dismiss();
         int idx=tabs.indexOf(t);boolean selected=t==active;
@@ -762,6 +764,54 @@ public final class GeckoTestActivity extends Activity {
         }
         saveTabs();refresh(false);
     }
+    private void dismissContextMenu(){if(contextDialog!=null)contextDialog.dismiss();}
+    private boolean contextValid(Tab t,String page,String base){
+        return live(t)&&active==t&&foreground&&t.session.isOpen()&&web.getSession()==t.session
+            &&fullscreen.owner()==null&&!t.loading&&t.error.isEmpty()&&java.util.Objects.equals(page,t.uri)
+            &&GeckoContextPolicy.sourceAllowed(page,t.securityOrigin,base,t.secure)
+            &&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null&&bookmarkImportDialog==null&&!bookmarkImportBusy;
+    }
+    private void contextTarget(Tab owner,String name,String uri,boolean bookmark,List<String> labels,List<Runnable> actions){
+        if(uri==null)return;
+        labels.add(name+" öffnen");actions.add(()->navigate(uri));
+        if(tabs.size()<MAX_TABS){
+            labels.add(name+" in neuem Tab öffnen");actions.add(()->newTab(uri,owner.privateMode));
+        }
+        String copy=GeckoContextPolicy.copyable(uri,owner.privateMode);
+        if(copy!=null){
+            labels.add(name+"-Adresse kopieren");actions.add(()->{
+                try{
+                    android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(name,copy));toast("Adresse kopiert.");
+                }catch(RuntimeException e){toast("Adresse konnte nicht kopiert werden.");}
+            });
+            if(bookmark){
+                labels.add("Link als Lesezeichen speichern");actions.add(()->{
+                    GeckoLists.Entry prior=lists.find(copy);editBookmark(copy,prior,prior==null?"":prior.folder,false);
+                });
+            }
+        }
+    }
+    private void showContextMenu(Tab owner,GeckoSession.ContentDelegate.ContextElement element){
+        if(element==null||contextDialog!=null||!contextValid(owner,owner.uri,element.baseUri))return;
+        String link=GeckoContextPolicy.openable(element.linkUri);
+        String image=GeckoContextPolicy.image(element.srcUri,element.type==GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE);
+        if(link==null&&image==null)return;
+        web.cancelPull();closeFind();dismissSuggestions();
+        List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
+        contextTarget(owner,"Link",link,true,labels,actions);
+        contextTarget(owner,"Bild",image,false,labels,actions);
+        String page=owner.uri,base=element.baseUri;
+        String title=link!=null&&image!=null?"Link und Bild":link!=null?"Link":"Bild";
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(owner.privateMode?"PRIVAT · "+title:title)
+            .setItems(labels.toArray(new String[0]),(d,i)->{
+                if(contextDialog!=d||i<0||i>=actions.size()||!contextValid(owner,page,base))return;
+                d.dismiss();actions.get(i).run();
+            }).setNegativeButton("Schließen",null).create();
+        contextDialog=dialog;contextOwner=owner;
+        dialog.setOnDismissListener(d->{if(contextDialog==dialog){contextDialog=null;contextOwner=null;}});
+        dialog.show();
+    }
     private void sharePage(){
         if(isPrivateActive())return;
         Tab t=active;String uri=t==null?null:PageToolsPolicy.shareable(t.uri,t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin));
@@ -793,7 +843,7 @@ public final class GeckoTestActivity extends Activity {
                     List<GeckoSession.PermissionDelegate.ContentPermission> perms,Boolean hasUserGesture){
                 if(!live(t))return;
                 if(fullscreen.owner()==t&&!NavigationPolicy.origin(t.uri).equals(NavigationPolicy.origin(uri)))exitFullscreen(t,true);
-                if(active==t&&!java.util.Objects.equals(t.uri,uri))web.cancelPull();
+                if(active==t&&!java.util.Objects.equals(t.uri,uri)){dismissContextMenu();web.cancelPull();}
                 if(findOwner==t&&!java.util.Objects.equals(t.uri,uri))closeFind();
                 if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.secure=false;t.error="Nicht unterstützte Seite";s.stop();setRemembered(t,GeckoTabState.BLANK);}
                 else {
@@ -817,6 +867,7 @@ public final class GeckoTestActivity extends Activity {
             @Override public GeckoResult<String> onLoadError(GeckoSession s,String uri,WebRequestError error){
                 if(live(t)){
                     if(NavigationPolicy.allowed(uri))t.uri=uri;
+                    if(contextOwner==t)dismissContextMenu();
                     t.secure=false;t.securityOrigin="";t.loading=false;setRemembered(t,GeckoTabState.BLANK);
                     t.error=(error.category==WebRequestError.ERROR_CATEGORY_SECURITY||
                              error.category==WebRequestError.ERROR_CATEGORY_SAFEBROWSING)
@@ -831,6 +882,7 @@ public final class GeckoTestActivity extends Activity {
         t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
             @Override public void onPageStart(GeckoSession s,String uri){
                 if(!live(t))return;
+                if(contextOwner==t)dismissContextMenu();
                 if(fullscreen.owner()==t)exitFullscreen(t,true);
                 if(findOwner==t)closeFind();
                 if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
@@ -847,11 +899,12 @@ public final class GeckoTestActivity extends Activity {
                 String current=NavigationPolicy.origin(t.uri), origin=NavigationPolicy.origin(security.origin);
                 t.secure=security.isSecure&&!security.isException&&!current.isEmpty()&&current.equals(origin)
                         &&security.mixedModeActive!=SecurityInformation.CONTENT_LOADED&&security.mixedModePassive!=SecurityInformation.CONTENT_LOADED;
-                t.securityOrigin=t.secure?origin:"";if(!t.secure&&fullscreen.owner()==t)exitFullscreen(t,true);
+                t.securityOrigin=t.secure?origin:"";if(!t.secure&&contextOwner==t)dismissContextMenu();if(!t.secure&&fullscreen.owner()==t)exitFullscreen(t,true);
                 if(!t.loading)rememberConfirmed(t);if(active==t){recordVisit(t);refresh(false);}
             }
         });
         t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
+            @Override public void onContextMenu(GeckoSession session,int x,int y,ContextElement element){showContextMenu(t,element);}
             @Override public void onFullScreen(GeckoSession session,boolean entered){onEngineFullscreen(t,entered);}
             @Override public void onExternalResponse(GeckoSession session,WebResponse response){requestDownload(t,response);}
             @Override public void onTitleChange(GeckoSession s,String title){
@@ -859,8 +912,8 @@ public final class GeckoTestActivity extends Activity {
             }
             @Override public void onCloseRequest(GeckoSession s){if(live(t)&&t.opener!=null)web.post(()->{if(live(t))close(t);});}
             @Override public void onFocusRequest(GeckoSession s){if(live(t)&&foreground&&t.opener==active)select(t);}
-            @Override public void onCrash(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
-            @Override public void onKill(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onCrash(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();t.loading=false;t.secure=false;t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onKill(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();t.loading=false;t.secure=false;t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
         });
         t.session.setPermissionDelegate(new GeckoSession.PermissionDelegate(){
             @Override public void onAndroidPermissionsRequest(GeckoSession s,String[] permissions,Callback callback){callback.reject();}
@@ -871,7 +924,7 @@ public final class GeckoTestActivity extends Activity {
         });
         t.session.setPromptDelegate(new GeckoSession.PromptDelegate(){
             @Override public GeckoResult<PromptResponse> onPopupPrompt(GeckoSession s,PopupPrompt prompt){
-                if(!live(t)||active!=t||!foreground||popupDialog!=null||tabs.size()>=MAX_TABS||
+                if(!live(t)||active!=t||!foreground||popupDialog!=null||contextDialog!=null||tabs.size()>=MAX_TABS||
                         (prompt.targetUri!=null&&!prompt.targetUri.isEmpty()&&!NavigationPolicy.allowed(prompt.targetUri)))
                     return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
                 if(fullscreen.owner()==t)exitFullscreen(t,true);
@@ -925,6 +978,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void requestDownload(Tab owner,WebResponse response){
         if(response==null||response.body==null)return;
+        if(contextOwner==owner)dismissContextMenu();
         if(owner.privateMode){
             downloads.discard(response.body);
             if(live(owner)&&active==owner)toast("Dateidownloads sind im privaten Testmodus deaktiviert.");
@@ -1302,7 +1356,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1313,7 +1367,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
