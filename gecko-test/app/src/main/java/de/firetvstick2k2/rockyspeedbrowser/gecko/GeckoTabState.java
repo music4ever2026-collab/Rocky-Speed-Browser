@@ -7,7 +7,7 @@ import java.util.List;
 
 /** Only small, filtered normal-tab metadata; never serialize Gecko session state. */
 final class GeckoTabState {
-    static final int MAX_TABS=8;
+    static final int MAX_TABS=32,MAX_RESIDENT=8;
     static final String BLANK="about:blank";
     private static final int MAX_SNAPSHOT=MAX_TABS*2052+64;
     private GeckoTabState(){}
@@ -22,6 +22,16 @@ final class GeckoTabState {
         // than ordinary in-memory browsing, not a guarantee against opaque path data.
         String path=uri.getRawPath();
         return path!=null&&path.matches("[A-Za-z0-9._~/-]{0,1800}")?checked:BLANK;
+    }
+
+    static boolean canCreate(int tabs,int residents){
+        return tabs>=0&&tabs<MAX_TABS&&residents>=0&&residents<=tabs&&residents<MAX_RESIDENT;
+    }
+    static boolean canActivate(int residents,boolean parked){
+        return residents>=0&&residents<=MAX_RESIDENT&&(!parked||residents<MAX_RESIDENT);
+    }
+    static boolean canPark(String page,boolean inactiveIndependent,boolean opened,boolean trusted,boolean busy){
+        return inactiveIndependent&&opened&&trusted&&!busy&&page!=null&&page.equals(safeUri(page));
     }
 
     static final class Page {

@@ -65,16 +65,39 @@ public class GeckoTabStateTest {
     }
     @Test public void countAndSelectedAreBounded(){
         List<GeckoTabState.Page> pages=new ArrayList<>();
-        for(int i=0;i<20;i++)pages.add(new GeckoTabState.Page("https://example.com/"+i,i%2==0));
+        for(int i=0;i<GeckoTabState.MAX_TABS+5;i++)pages.add(new GeckoTabState.Page("https://example.com/"+i,i%2==0));
         GeckoTabState.Snapshot s=GeckoTabState.decode(GeckoTabState.encode(pages,100));
         assertEquals(GeckoTabState.MAX_TABS,s.pages.size());assertEquals(0,s.selected);
         assertEquals("https://example.com/7",s.pages.get(7).uri);
-        StringBuilder malformed=new StringBuilder("v1\n0");for(int i=0;i<20;i++)malformed.append("\nM\tabout:blank");
-        assertEquals(8,GeckoTabState.decode(malformed.toString()).pages.size());
+        StringBuilder malformed=new StringBuilder("v1\n0");for(int i=0;i<GeckoTabState.MAX_TABS+5;i++)malformed.append("\nM\tabout:blank");
+        assertEquals(GeckoTabState.MAX_TABS,GeckoTabState.decode(malformed.toString()).pages.size());
     }
     @Test public void oversizedAndEmptyAreNotRestored(){
-        assertTrue(GeckoTabState.decode("x".repeat(20000)).pages.isEmpty());
+        assertTrue(GeckoTabState.decode("x".repeat(GeckoTabState.MAX_TABS*2052+65)).pages.isEmpty());
         assertTrue(GeckoTabState.decode(GeckoTabState.encode(List.of(),0)).pages.isEmpty());
         assertEquals("about:blank",GeckoTabState.safeUri("https://example.com/"+"x".repeat(1900)));
+    }
+    @Test public void metadataAndResidentLimitsAreDifferent(){
+        assertTrue(GeckoTabState.canCreate(30,7));
+        assertFalse(GeckoTabState.canCreate(31,8));
+        assertFalse(GeckoTabState.canCreate(32,1));
+        assertFalse(GeckoTabState.canCreate(0,1));
+    }
+    @Test public void parkedActivationRequiresFreeResidentSlot(){
+        assertTrue(GeckoTabState.canActivate(7,true));
+        assertFalse(GeckoTabState.canActivate(8,true));
+        assertTrue(GeckoTabState.canActivate(8,false));
+        assertFalse(GeckoTabState.canActivate(9,false));
+    }
+    @Test public void parkingOnlyTrustedIndependentInactivePage(){
+        String u="https://example.org/docs";
+        assertTrue(GeckoTabState.canPark(u,true,true,true,false));
+        assertTrue(GeckoTabState.canPark("about:blank",true,true,true,false));
+        assertFalse(GeckoTabState.canPark(u,false,true,true,false));
+        assertFalse(GeckoTabState.canPark(u,true,false,true,false));
+        assertFalse(GeckoTabState.canPark(u,true,true,false,false));
+        assertFalse(GeckoTabState.canPark(u,true,true,true,true));
+        assertFalse(GeckoTabState.canPark("https://example.org/login",true,true,true,false));
+        assertFalse(GeckoTabState.canPark(u+"?token=x",true,true,true,false));
     }
 }

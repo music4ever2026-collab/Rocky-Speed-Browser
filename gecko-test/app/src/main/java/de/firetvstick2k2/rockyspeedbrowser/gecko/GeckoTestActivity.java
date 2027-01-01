@@ -61,7 +61,7 @@ public final class GeckoTestActivity extends Activity {
     private Tab connectionInfoOwner;
     private String connectionInfoText="";
     private boolean websiteWarningIcon;
-    private AlertDialog tabOverviewDialog;
+    private AlertDialog tabOverviewDialog,parkDialog;
     private LinearLayout tabOverviewRows;
     private List<Tab> tabOverviewTabs=new ArrayList<>();
     private List<String> tabOverviewLabels=new ArrayList<>();
@@ -610,11 +610,20 @@ public final class GeckoTestActivity extends Activity {
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
     }
+    // A Gecko-created popup reserves a slot even while the engine is opening it.
+    private int residentTabs(){
+        int n=0;for(Tab tab:tabs)if(tab.pendingRestore==null||tab.session.isOpen())n++;
+        return n;
+    }
+    private boolean canCreateTab(){return GeckoTabState.canCreate(tabs.size(),residentTabs());}
+    private void tabLimitNotice(){
+        toast(tabs.size()>=MAX_TABS?"Maximal "+MAX_TABS+" Tabplätze. Bitte einen Tab schließen.":"Acht aktive Gecko-Sitzungen. Einen inaktiven normalen Tab durch langes Drücken in der Tabübersicht parken oder schließen.");
+    }
     private void newTab(){boolean privacy=isPrivateActive();newTab(GeckoHomePolicy.forTab(homepage,privacy),privacy);}
     private void newTab(String initialUri){newTab(initialUri,false);}
     private void newTab(String initialUri,boolean privateMode){
         if(runtime==null||destroyed||siteDataClearing||!NavigationPolicy.allowed(initialUri))return;
-        if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs.");return;}
+        if(!canCreateTab()){tabLimitNotice();return;}
         Tab previous=active;
         boolean desktop=privateMode&&isPrivateActive()?desktop(active):desktopDefault;
         Tab t=new Tab(null,desktop,privateMode);configure(t);tabs.add(t);protectPrivateScreens();
@@ -627,7 +636,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     private void openPrivateTab(){
-        if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs.");return;}
+        if(!canCreateTab()){tabLimitNotice();return;}
         newTab("about:blank",true);
         if(isPrivateActive())toast("Privat · Screenshots gesperrt, solange private Tabs geöffnet sind.");
     }
@@ -657,7 +666,7 @@ public final class GeckoTestActivity extends Activity {
     private void openExternal(Intent incoming,String uri){
         if(runtime==null||destroyed)return;
         if(siteDataClearing||waitingForSiteData){toast("Browserdaten werden noch gelöscht. Bitte Link danach erneut öffnen.");return;}
-        if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs. Bitte einen Tab schließen und den Link erneut öffnen.");return;}
+        if(!canCreateTab()){tabLimitNotice();return;}
         if(!uri.equals(incoming.getDataString()))toast("HTTP-Link wird ausschließlich als HTTPS geöffnet.");
         if(downloadListDialog!=null)downloadListDialog.dismiss();
         dismissTabOverview();dismissConnectionInfo();dismissLocalSearch();cancelSourceView();cancelWebsiteUpload();
@@ -677,11 +686,12 @@ public final class GeckoTestActivity extends Activity {
         if(!live(t))return;
         String pending=t.pendingRestore;
         if(pending!=null&&!t.session.isOpen()){
+            if(!GeckoTabState.canActivate(residentTabs(),true)){toast("Acht Gecko-Sitzungen geöffnet. Bitte einen anderen Tab parken oder schließen.");return;}
             try{t.session.open(runtime);}
             catch(RuntimeException e){
                 if(t.session.isOpen())t.session.close();
                 toast("Gespeicherter Tab konnte nicht geöffnet werden.");
-                if(active==null){tabs.remove(t);if(!tabs.isEmpty())select(tabs.get(0));else newTab("about:blank",false);}
+                if(active==null)refresh(false); // keep dormant metadata; retry or close explicitly
                 return;
             }
         }
@@ -914,7 +924,7 @@ public final class GeckoTestActivity extends Activity {
     private void contextTarget(Tab owner,String name,String uri,boolean bookmark,List<String> labels,List<Runnable> actions){
         if(uri==null)return;
         labels.add(name+" öffnen");actions.add(()->navigate(uri));
-        if(tabs.size()<MAX_TABS){
+        if(canCreateTab()){
             labels.add(name+" in neuem Tab öffnen");actions.add(()->newTab(uri,owner.privateMode));
         }
         String copy=GeckoContextPolicy.copyable(uri,owner.privateMode);
@@ -1231,7 +1241,7 @@ public final class GeckoTestActivity extends Activity {
             .setNegativeButton("Abbrechen",null).setPositiveButton("HTTPS öffnen",(d,i)->{
                 if(httpsUpgradeDialog!=d||httpsUpgradeOwner!=owner||!httpsOwnerCurrent(owner))return;
                 if(newWindow){
-                    if(tabs.size()>=MAX_TABS){toast("Maximale Tab-Anzahl erreicht.");return;}
+                    if(!canCreateTab()){tabLimitNotice();return;}
                     newTab(candidate,owner.privateMode);
                     if(active!=owner&&active!=null)active.attemptedHttpsUpgrade=candidate;
                 }else{owner.attemptedHttpsUpgrade=candidate;navigate(candidate);}
@@ -1282,7 +1292,8 @@ public final class GeckoTestActivity extends Activity {
             @Override public void onCanGoBack(GeckoSession s,boolean b){if(live(t)){t.back=b;if(active==t)refresh(false);}}
             @Override public void onCanGoForward(GeckoSession s,boolean b){if(live(t)){t.forward=b;if(active==t)refresh(false);}}
             @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String uri){
-                if(!live(t)||active!=t||!foreground||tabs.size()>=MAX_TABS)return GeckoResult.fromValue(null);
+                if(!live(t)||active!=t||!foreground)return GeckoResult.fromValue(null);
+                if(!canCreateTab()){tabLimitNotice();return GeckoResult.fromValue(null);}
                 if(uri!=null&&!uri.isEmpty()&&!NavigationPolicy.allowed(uri)){
                     // A Gecko new-window request still requires explicit native user approval.
                     offerHttpsUpgrade(t,uri,true,true);
@@ -1366,8 +1377,9 @@ public final class GeckoTestActivity extends Activity {
                 return requestWebsiteFile(t,prompt);
             }
             @Override public GeckoResult<PromptResponse> onPopupPrompt(GeckoSession s,PopupPrompt prompt){
-                if(!live(t)||active!=t||!foreground||popupDialog!=null||contextDialog!=null||tabs.size()>=MAX_TABS)
+                if(!live(t)||active!=t||!foreground||popupDialog!=null||contextDialog!=null)
                     return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
+                if(!canCreateTab()){tabLimitNotice();return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));}
                 if(prompt.targetUri!=null&&!prompt.targetUri.isEmpty()&&!NavigationPolicy.allowed(prompt.targetUri)){
                     offerHttpsUpgrade(t,prompt.targetUri,true,true);
                     return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
@@ -1378,7 +1390,7 @@ public final class GeckoTestActivity extends Activity {
                 final boolean[] done={false};
                 java.util.function.Consumer<AllowOrDeny> finish=decision->{
                     if(done[0])return;done[0]=true;
-                    if(!prompt.isComplete())result.complete(prompt.confirm(decision==AllowOrDeny.ALLOW&&live(t)&&active==t&&foreground?AllowOrDeny.ALLOW:AllowOrDeny.DENY));
+                    if(!prompt.isComplete())result.complete(prompt.confirm(decision==AllowOrDeny.ALLOW&&live(t)&&active==t&&foreground&&canCreateTab()?AllowOrDeny.ALLOW:AllowOrDeny.DENY));
                     else result.complete(null);
                 };
                 AlertDialog dialog=new AlertDialog.Builder(GeckoTestActivity.this)
@@ -1416,6 +1428,7 @@ public final class GeckoTestActivity extends Activity {
         AlertDialog dialog=tabOverviewDialog;
         LinearLayout list=tabOverviewRows;
         if(destroyed||dialog==null||list==null)return;
+        dialog.setTitle("Tabs · "+residentTabs()+"/"+GeckoTabState.MAX_RESIDENT+" Sitzungen");
         // Never remove protection from an already displayed dialog. The next
         // overview will inherit the current privacy state.
         if(hasPrivateTabs()&&dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -1424,17 +1437,27 @@ public final class GeckoTestActivity extends Activity {
         int index=0;
         for(Tab t:current){
             java.net.URI u=NavigationPolicy.https(t.uri);String label=u==null?(isHome(t)?"Startseite":"Lokale Seite"):u.getHost();
-            labels.add((t==active?"● ":"")+(++index)+". "+(t.privateMode?isPrivateActive()?"PRIVAT · "+label:"Privater Tab":label));
+            labels.add((t==active?"● ":"")+(++index)+". "+(t.privateMode?isPrivateActive()?"PRIVAT · "+label:"Privater Tab":label+(t.pendingRestore!=null&&!t.session.isOpen()?" · geparkt":"")));
         }
         // Progress callbacks must not rebuild unchanged rows or steal scrolling.
         if(current.equals(tabOverviewTabs)&&labels.equals(tabOverviewLabels))return;
         tabOverviewTabs=current;tabOverviewLabels=labels;
+        ScrollView scroll=list.getParent() instanceof ScrollView?(ScrollView)list.getParent():null;
+        int scrollY=scroll==null?0:scroll.getScrollY();
         list.removeAllViews();
+        if(!isPrivateActive())list.addView(homeText("Inaktiven normalen Tab lange drücken zum Parken. Maximal "+MAX_TABS+" Plätze.",12,MUTED,false));
         for(int i=0;i<current.size();i++){
             Tab t=current.get(i);
             LinearLayout row=row();Button open=button(labels.get(i),"Tab auswählen",()->{
                 if(tabOverviewDialog!=dialog||!foreground||!live(t))return;
+                if(t.pendingRestore!=null&&!t.session.isOpen()&&!GeckoTabState.canActivate(residentTabs(),true)){
+                    toast("Acht Gecko-Sitzungen geöffnet. Bitte einen anderen Tab parken oder schließen.");return;
+                }
                 dialog.dismiss();select(t);
+            });
+            if(!t.privateMode)open.setOnLongClickListener(v->{
+                if(tabOverviewDialog==dialog&&foreground&&live(t))confirmParkTab(t,dialog);
+                return true;
             });
             if(t.privateMode)open.setTextColor(PRIVATE);
             open.setEllipsize(TextUtils.TruncateAt.END);open.setSingleLine(true);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
@@ -1446,12 +1469,50 @@ public final class GeckoTestActivity extends Activity {
             }));
             list.addView(row,new LinearLayout.LayoutParams(-1,-2));
         }
+        if(scroll!=null&&scrollY>0)scroll.post(()->{if(tabOverviewDialog==dialog)scroll.scrollTo(0,scrollY);});
     }
-    private void dismissTabOverview(){if(tabOverviewDialog!=null)tabOverviewDialog.dismiss();}
+    private boolean parkEligible(Tab t,AlertDialog overview){
+        if(!foreground||!live(t)||active==null||active.privateMode||tabOverviewDialog!=overview)return false;
+        boolean hasChild=false;for(Tab other:tabs)if(other.opener==t){hasChild=true;break;}
+        boolean verified=t.secure&&!t.loading&&t.error.isEmpty()
+            &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin);
+        return GeckoTabState.canPark(t.uri,t!=active&&!t.privateMode&&t.opener==null&&!hasChild,
+            t.session.isOpen()&&t.pendingRestore==null,verified||isHome(t),
+            t.loading||!t.error.isEmpty()||!t.stagedUploads.isEmpty()||cacheOperationBusy());
+    }
+    private void confirmParkTab(Tab t,AlertDialog overview){
+        if(!parkEligible(t,overview)){toast("Nur ruhende normale Tabs mit sicherer wiederherstellbarer Adresse können geparkt werden.");return;}
+        if(parkDialog!=null)return;
+        String page=t.uri;
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Tab parken?")
+            .setMessage(NavigationPolicy.displayHost(page)+"\n\nDer Tab bleibt in der Liste, seine laufende Gecko-Sitzung wird geschlossen. Beim Antippen lädt nur die aktuelle Adresse neu. Seitenverlauf, Formulare, Scrollposition und laufende Anmeldungen können verloren gehen. Nicht parken, wenn du noch etwas auf dieser Seite eingibst.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Parken",(dialog,i)->{
+                if(parkDialog!=dialog||!parkEligible(t,overview)||!page.equals(t.uri))return;
+                parkTab(t,page);
+            }).create();
+        parkDialog=d;d.setOnDismissListener(ignored->{if(parkDialog==d)parkDialog=null;});
+        d.show();
+    }
+    private void parkTab(Tab t,String page){
+        int index=tabs.indexOf(t);if(index<0)return;
+        // A new unopened session object, never reuse or serialize a live session.
+        Tab parked=new Tab(null,desktop(t));parked.uri=page;parked.rememberedUri=page;parked.pendingRestore=page;
+        try{configure(parked);}catch(RuntimeException e){toast("Tab konnte nicht vorbereitet werden.");return;}
+        try{t.session.close();}
+        catch(RuntimeException e){
+            if(t.session.isOpen()){toast("Tab konnte nicht geparkt werden.");return;}
+            // If the engine did close despite reporting a failure, retain the
+            // confirmed address as a dormant tab rather than losing the entry.
+        }
+        if(t.session.isOpen()){toast("Tab konnte nicht geparkt werden.");return;}
+        tabs.set(index,parked);if(lastNormal==t)lastNormal=parked;
+        refresh(false);saveTabs();toast("Tab geparkt.");
+    }
+    private void dismissTabOverview(){if(parkDialog!=null)parkDialog.dismiss();if(tabOverviewDialog!=null)tabOverviewDialog.dismiss();}
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
-                cancelWebsiteUpload();dismissHttpsUpgrade();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
+                cancelSourceView();cancelWebsiteUpload();dismissHttpsUpgrade();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();eraseTabUploads(t);}
                 active=null;lastNormal=null;saveTabs();newTab("about:blank",false);protectPrivateScreens();
