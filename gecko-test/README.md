@@ -302,3 +302,35 @@ Andre möchte Rocky statt weiterer Browser nutzen. Der aktuelle Android-System-W
 - [x] Drei zusätzliche JVM-Tests für getrennte Grenzen, Aktivierung und Park-Gates; zwei vorhandene Snapshot-Grenztests auf 32 angepasst. 142 Tests erwartet. Basis Development `6f9657c7658579f45f1cb8a1a723607021a9309d`, Tree `b7cfb07b8321eac51c3971103e26936a5dce4bd3`, Main `a5edbb974fad0b71666f2dca26fd6666a64d6de3`; gelesene Blobs Activity `cc212b4955c8596f88faf7f2816653f96d9cc7cf`, README `5e4a8625162e9bb7a40f6cf060dcb3a26a0846f8`, TabState `d784ce72d8ee4a6b7058ba1a56faea68b457314b`, TabStateTest `c4d162e8f7786ac603f6cb155a709a98776fabaa`, Standard-TabCaption `e486a0bc2a37cd1c3c892215d930d4f2032420ee`. Keine manuelle CI; Main/Standard-Browser/Engine unverändert.
 - [ ] Gerät: zuerst nur harmlose normale Testseiten, acht Sessions öffnen, neunten Versuch prüfen, inaktiven Tab parken, weiterer Tab öffnet, geparkter Tab lädt nur mit freiem Platz, private/Popup/Formularseiten nicht gefährden. Kaltstart mit >8 gespeicherten Tabs, Langdruck/Abbruch, aktiver Tab und Scrollposition, private Trennung, externe Links, Google-Login kontrolliert erst nach Stabilität der gewöhnlichen Tabs. Speicher-/RAM-Verhalten noch nicht am Gerät gemessen.
 - [ ] Übergabe: zahlreiche neue zusammenhängende Pakete #27–33 sind während Andrés Tagespause auf Development; erst kumulative Gerätevalidierung, bevor tiefere Session-/Downloadarchitektur oder sensible Berechtigungsfeatures geändert werden. Noch offen: auswählbare Downloadziele/Android 8–9, echtes Resume (sichere Range-/Auth-/Datei-Zuordnung), vollständige Passwort-/Autofill-/Passkey-/DRM-Kompatibilität, sichere eng begrenzte HTTP-Ausnahmen, Eingabe- und Geräte-Lifecycle-Tests. Diese sind bewusst nicht als erledigt markiert; keine pauschale Sicherheitsabsenkung. 
+
+
+- [x] #33 [CI](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/actions/runs/53108019669): alle drei Jobs `164455461441` (unsigned-test), `164456125979` (signed-test), `164456263092` (direct-test-preview) tatsächlich grün. 142/142 JVM-Tests, keine Fehler/Failures/Skipped; ARM64-AAR und Omnijar gepinnt, Berechtigungsumfang unverändert, APK-Signatur und Release-Asset-Digests geprüft. Exakter Test-Tag auf Development-Commit `60357a0b7a56200ac2508ad56300bb6d11117049`. APK 98.683.575 Byte, SHA-256 `7a4f7938f3f7972fbba0a125897a232e5fb6a88d2d5f4db663b6dcccd19ca505`. Gerätetest/RAM-Messung offen.
+
+## Tagespause – kumulative Übergabe am 01.01.2027
+**Ein einziges Test-Update für alle sieben Pakete:** [Rocky Gecko TEST #33 (ARM64)](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases/download/rocky-gecko-test-build-33-1/Rocky-Gecko-TEST.apk), [SHA256SUMS](https://github.com/music4ever2026-collab/Rocky-Speed-Browser/releases/download/rocky-gecko-test-build-33-1/SHA256SUMS.txt). Über vorhandene Gecko-TEST-App installieren, nicht deinstallieren. Rocky Speed Browser/WebView, Main und Store-Versionen bleiben unverändert. Gecko-Engine und Signatur unverändert. #26 war der letzte von André bestätigte Gerätetest vor der Tagespause; die folgenden Tests sind automatisierte Build-/JVM-Prüfungen, nicht Gerätetests.
+
+| Paket | Inhalt | JVM-Tests | Development-Codecommit |
+|---|---|---:|---|
+| #27 | Lesezeichen-/Verlauf-/Download-Suche, HTML-Export | 115 | `db3393ef4348c71f950fc89cf38910bb92ef0d31` |
+| #28 | Eigene Startseite, getrennte Cookie-/Website-Speicher-Löschung | 120 | `593e5f0dd81dc68d16ea8efbd0b2b8d5f7ed5f35` |
+| #29 | Bewusste native Website-Einzeldateiauswahl | 125 | `9fecfe08f6cc42b98bd5cd470466a205a74565d7` |
+| #30 | Öffentliche separate HTML-Quelltextansicht und Suche | 130 | `dc5888a933ab75a099f8b261af2247fa543510e0` |
+| #31 | Beobachtete Download-Geschwindigkeit und geschätzte Restzeit | 136 | `549cdace7c4f1a377d3956aec653a84281f45463` |
+| #32 | Bewusster TXT-Export des bereits geladenen HTML-Textes | 139 | `6f9657c7658579f45f1cb8a1a723607021a9309d` |
+| #33 | 32 Tabplätze, 8 lebende/reservierte Sitzungen, bewusstes Parken | 142 | `60357a0b7a56200ac2508ad56300bb6d11117049` |
+
+### Gerätetest in sinnvoller Reihenfolge (noch offen)
+- [ ] Normale Testseiten: Tabs, Langdruck/Parken, 8 lebende Sessions, 9. Versuch ablehnen, einen inaktiven normalen Tab parken, weiterer Tab öffnet, geparkter Tab lädt erst beim Antippen mit freiem Sessionplatz. Nicht auf wichtigen Formular-/Loginseiten parken. Tabübersicht bleibt beim × offen; Neustart mit mehr als acht gespeicherten Tabs, Scroll-/Ressourcenverhalten.
+- [ ] Privatmodus, Heimseite, normales Google-Login und Links wie bisher, mit genügend freien Sessionplätzen. Keine Übernahme privater Adressen in normale Historie oder Export.
+- [ ] Lesezeichen/Vorhandene Ordner: Suche und Export in bewusst gewählte lokale HTML-Datei; optional wieder importieren und Duplikate prüfen. Keine alte Datei/Browserdaten entfernen.
+- [ ] Harmloser eigener HTML-Testinhalt: Seitenaktionen → HTML-Quelltext, ausdrückliche Bestätigung, Suche, TXT-Export lokal. Abruf ist separate öffentliche HTML-Antwort, weder das DOM noch authentifizierte Seite; keine privaten oder geschützten Inhalte verwenden.
+- [ ] Harmloser eigener Download: Tempo/Restzeit, unbekannte Größe, Stillstand, Abbrechen/Öffnen, zwei parallele Job-Identitäten; kein manuelles Resume.
+- [ ] Website-Dateiauswahl ausschließlich mit eigener harmloser Upload-Testseite/Dummydatei, beide Bestätigungen, Abbruch, Tab-/App-Wechsel und Engine-Zugriff auf Cache-Kopie prüfen. Der Server/Formular-Empfänger wird durch die Website bestimmt.
+- [ ] Cookie- und Website-Speicher-Löschung zuletzt und ausschließlich mit Dummy-Daten: getrennt, deutliche Warnung, alle anderen Tabs schließen, lokale Startseite, keine laufenden Downloads, Wiederanlauf ohne automatische Website. **Nicht mit bestehenden wichtigen Logins testen**. Diese Löschung wirkt auf alle Websites der jeweiligen Datenart und kann Daten/Anmeldungen entfernen.
+
+### Weitere Arbeit nach Gerätetest
+- [ ] Wählbare Downloadziele und Android 8–9 mit belastbarer SAF-/Teilfile-Architektur; echtes Resume erst nach sicherer Antwort-/Range-/Datei-Zuordnung.
+- [ ] Getrennte Qualifikation von Autofill/Passkeys, DRM/Medien und sicheren eng begrenzten HTTP-Ausnahmen; keine pauschale Abschaltung der Sicherheitsvorgaben. Keine volle Chrome-Parität behaupten.
+- [ ] UI-/Lifecycle-Feinschliff aus echten Gerätetests und RAM-Beobachtung. Bis zu deren Rückmeldung kein weiteres Stapeln von neuen tiefgreifenden Funktionen.
+
+Diese reine Übergabedokumentation basiert auf `60357a0b7a56200ac2508ad56300bb6d11117049`, Tree `762a49b64e2e6e666c5f1aa90ab33d310ffc1725`, vorheriger README-Blob `a8068c6ff5ee6bf0eec908365884de7e370efda6`. Main `a5edbb974fad0b71666f2dca26fd6666a64d6de3` unverändert, keine neue manuelle CI und kein neuer APK-Build für reine Dokumentation. Keine Zwischenmeldungen während Andrés Schlaf; #33 als kumulativer Teststand für seine nächste Rückmeldung bereithalten.
