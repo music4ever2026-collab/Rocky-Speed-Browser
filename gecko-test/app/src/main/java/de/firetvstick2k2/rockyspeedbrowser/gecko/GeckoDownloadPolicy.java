@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 /** Only verified HTTPS response streams, no refetch, no cookie/header persistence. */
 final class GeckoDownloadPolicy {
     static final long HARD_LIMIT=4L*1024*1024*1024;
+    static final String APK_MIME="application/vnd.android.package-archive";
     private static final Pattern NAME_STAR=Pattern.compile("(?i)(?:^|;)\\s*filename\\*\\s*=\\s*UTF-8''([^;]+)");
     private static final Pattern NAME=Pattern.compile("(?i)(?:^|;)\\s*filename\\s*=\\s*(?:\"([^\"]*)\"|([^;]+))");
     private GeckoDownloadPolicy(){}
@@ -52,10 +53,17 @@ final class GeckoDownloadPolicy {
         }
         return n;
     }
+    static boolean isApk(String name,String mime){
+        return name!=null&&name.toLowerCase(Locale.ROOT).endsWith(".apk")
+            ||mime!=null&&APK_MIME.equalsIgnoreCase(mime.split(";",2)[0].trim());
+    }
+    static boolean apkReady(long fileBytes,long recordedBytes,boolean pending,boolean owner){
+        return owner&&!pending&&fileBytes>0&&fileBytes==recordedBytes&&complete(fileBytes,-1);
+    }
     static String mime(String type,String name){
         String m=type==null?"":type.split(";",2)[0].trim().toLowerCase(Locale.ROOT);
         String n=name.toLowerCase(Locale.ROOT);
-        if(n.endsWith(".apk"))return "application/vnd.android.package-archive";
+        if(n.endsWith(".apk"))return APK_MIME;
         if(n.endsWith(".zip"))return "application/zip";
         if(!m.matches("[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,96}"))return "application/octet-stream";
         return m;

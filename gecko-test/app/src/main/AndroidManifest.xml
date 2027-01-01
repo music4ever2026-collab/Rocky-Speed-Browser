@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- No Android account access, no private-files permission, no install permission.
+    <!-- User-initiated APK opens only; Android retains per-source approval and installation confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- No Android account access or private-files permission.
          GeckoView contributes its normal engine permissions and child processes. -->
     <application android:label="Rocky Gecko TEST" android:icon="@drawable/gecko_test_icon"
         android:allowBackup="false" android:usesCleartextTraffic="false"

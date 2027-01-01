@@ -77,6 +77,18 @@ final class GeckoDownloads {
         return p.size()==3&&(p.get(0).equals("external")||p.get(0).equals("external_primary"))&&p.get(1).equals("downloads")&&p.get(2).matches("[0-9]+");
     }
     synchronized List<Job> snapshot(){return new ArrayList<>(jobs);}
+    synchronized boolean listedComplete(Job job){
+        return !closed&&job!=null&&jobs.contains(job)&&job.state.get()==State.COMPLETE&&ownDownloadUri(job.uri);
+    }
+    boolean apkReady(Job job){
+        if(!listedComplete(job)||!GeckoDownloadPolicy.isApk(job.name,job.mime))return false;
+        // Never hand the installer a pending, deleted, moved-to-other-owner or shortened row.
+        try(Cursor row=resolver.query(job.uri,new String[]{MediaStore.MediaColumns.SIZE,MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME},null,null,null)){
+            return row!=null&&row.moveToFirst()&&!row.isNull(0)&&!row.isNull(1)
+                &&GeckoDownloadPolicy.apkReady(row.getLong(0),job.bytes,row.getInt(1)!=0,app.getPackageName().equals(row.getString(2)));
+        }catch(Exception e){return false;}
+    }
     synchronized boolean canStart(){
         if(closed||!supported()||jobs.size()>=128)return false;
         int n=0;for(Job j:jobs){State state=j.state.get();if(state==State.RUNNING||state==State.SAVING)n++;}

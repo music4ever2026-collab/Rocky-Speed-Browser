@@ -1170,7 +1170,7 @@ public final class GeckoTestActivity extends Activity {
         }else if(state==GeckoDownloads.State.SAVING){
             toast("Datei wird gerade fertig gespeichert.");
         }else if(state==GeckoDownloads.State.COMPLETE){
-            new AlertDialog.Builder(this).setTitle(job.name).setItems(new String[]{"Öffnen","Aus Liste entfernen (Datei behalten)"},(d,i)->{
+            new AlertDialog.Builder(this).setTitle(job.name).setItems(new String[]{GeckoDownloadPolicy.isApk(job.name,job.mime)?"APK installieren":"Öffnen","Aus Liste entfernen (Datei behalten)"},(d,i)->{
                 if(i==0)openDownload(job);else {downloads.remove(job);refreshDownloads();}
             }).setNegativeButton("Schließen",null).show();
         }else{
@@ -1179,10 +1179,34 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     private void openDownload(GeckoDownloads.Job job){
-        if(job.state.get()!=GeckoDownloads.State.COMPLETE||job.uri==null)return;
-        android.content.Intent open=new android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(job.uri,job.mime)
-            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivity(open);}catch(RuntimeException e){toast("Datei nicht verfügbar oder keine passende App. Prüfe den Ordner Downloads.");}
+        if(!foreground||isPrivateActive()||!downloads.listedComplete(job)){toast("Datei nicht verfügbar.");return;}
+        boolean apk=GeckoDownloadPolicy.isApk(job.name,job.mime);
+        try{
+            if(apk){
+                if(!downloads.apkReady(job)){
+                    toast("APK nicht vollständig verfügbar. Prüfe den Ordner Downloads.");return;
+                }
+                if(!getPackageManager().canRequestPackageInstalls()){
+                    new AlertDialog.Builder(this).setTitle("APK installieren")
+                        .setMessage("Android erlaubt Rocky Gecko noch nicht, App-Installationen anzufragen. Installiere nur APKs aus vertrauenswürdigen Quellen. Du kannst Gecko in den Android-Einstellungen freigeben. Danach bitte die APK erneut antippen; es wird nichts automatisch installiert.")
+                        .setNegativeButton("Abbrechen",null).setPositiveButton("Android-Einstellungen",(d,i)->{
+                            if(!foreground||isPrivateActive()||!downloads.listedComplete(job))return;
+                            try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                android.net.Uri.parse("package:"+getPackageName())));}
+                            catch(RuntimeException e){toast("Einstellung nicht verfügbar. Bitte APK im Dateimanager öffnen.");}
+                        }).show();
+                    return;
+                }
+            }
+            // One explicit user tap, one read-only grant for this exact completed file.
+            // Android's package installer owns all package verification and confirmation.
+            Intent open=new Intent(Intent.ACTION_VIEW).setDataAndType(job.uri,apk?GeckoDownloadPolicy.APK_MIME:job.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            open.setClipData(android.content.ClipData.newRawUri("Download",job.uri));
+            startActivity(open);
+        }catch(RuntimeException e){
+            toast(apk?"Paketinstaller nicht verfügbar. Bitte APK im Dateimanager öffnen.":"Datei nicht verfügbar oder keine passende App. Prüfe den Ordner Downloads.");
+        }
     }
     private void showMenu(View anchor){
         dismissSuggestions();Tab t=active;boolean opened=t!=null&&t.session.isOpen();
