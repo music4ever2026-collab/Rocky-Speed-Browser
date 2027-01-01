@@ -48,7 +48,8 @@ public final class GeckoTestActivity extends Activity {
     private String lastTabState;
     private GeckoLists lists;
     private GeckoDownloads downloads;
-    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog,dataDialog;
+    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog,dataDialog,httpsUpgradeDialog;
+    private Tab httpsUpgradeOwner;
     private Tab contextOwner,imageOwner;
     private long imageEpoch;
     private boolean imageFetchBusy,imageDownloadPrompt;
@@ -96,6 +97,7 @@ public final class GeckoTestActivity extends Activity {
         final boolean privateMode;
         String uri="about:blank", title="Neuer Tab", securityOrigin="", error="";
         String rememberedUri=GeckoTabState.BLANK, pendingRestore;
+        String attemptedHttpsUpgrade;
         boolean back,forward,loading,secure;
         int progress,scrollY;
         Tab(Tab parent,boolean desktop){this(parent,desktop,parent!=null&&parent.privateMode);}
@@ -491,7 +493,7 @@ public final class GeckoTestActivity extends Activity {
             &&t.scrollY<=0&&!t.loading&&t.error.isEmpty()&&t.secure
             &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
             &&findOwner==null&&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null
-            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&contextDialog==null&&dataDialog==null&&!imageFetchBusy&&!address.hasFocus();
+            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&contextDialog==null&&dataDialog==null&&httpsUpgradeDialog==null&&!imageFetchBusy&&!address.hasFocus();
     }
     private void showPullHint(boolean visible){
         if(pullHint!=null)pullHint.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -529,14 +531,18 @@ public final class GeckoTestActivity extends Activity {
     private void submit(){
         if(active==null)return;
         if(!address.hasFocus()){focusAddress();return;}
-        String uri=NavigationPolicy.addressInput(address.getText().toString(),searchEngine);
+        String raw=address.getText().toString();
+        String uri=NavigationPolicy.addressInput(raw,searchEngine);
         if(uri==null){toast("Gültige HTTPS-Adresse oder Suchbegriff eingeben.");return;}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
-        dismissSuggestions();root.requestFocus();navigate(uri);
+        dismissSuggestions();root.requestFocus();active.attemptedHttpsUpgrade=null;
+        if(NavigationPolicy.httpsAlternative(raw.trim())!=null)toast("HTTP-Adresse wird als HTTPS geöffnet.");
+        navigate(uri);
     }
     private void navigate(String uri){
         Tab t=active;
         if(t==null||!t.session.isOpen()||!NavigationPolicy.allowed(uri))return;
+        dismissHttpsUpgrade();
         if(fullscreen.owner()==t)exitFullscreen(t,true);
         closeFind();
         if(address.hasFocus())root.requestFocus();
@@ -618,7 +624,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){dismissDataDialog();cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -642,6 +648,7 @@ public final class GeckoTestActivity extends Activity {
         if(fullscreen.owner()==t)exitFullscreen(t,true);
         if(findOwner==t)closeFind();
         if(contextOwner==t)dismissContextMenu();
+        if(httpsUpgradeOwner==t)dismissHttpsUpgrade();
         if(imageOwner==t)cancelImageWork();
         if(downloadPrompt!=null&&downloadPromptOwner==t)downloadPrompt.dismiss();
         if(popupDialog!=null&&popupOwner==t)popupDialog.dismiss();
@@ -918,6 +925,32 @@ public final class GeckoTestActivity extends Activity {
         if(live(t)&&!t.privateMode&&active==t&&foreground&&!t.loading&&t.error.isEmpty()&&t.secure
                 &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin))lists.record(t.uri);
     }
+    private void dismissHttpsUpgrade(){if(httpsUpgradeDialog!=null)httpsUpgradeDialog.dismiss();}
+    private boolean httpsOwnerCurrent(Tab owner){
+        return !destroyed&&foreground&&active==owner&&live(owner)&&owner.session.isOpen();
+    }
+    /** Only an actual denied top-level HTTP navigation can offer its HTTPS alternative.
+     * No extraction of redirect parameters, auto retry, external intent or cleartext request. */
+    private boolean offerHttpsUpgrade(Tab owner,String raw,boolean newWindow,boolean userGestureOrRedirect){
+        String candidate=NavigationPolicy.httpsAlternative(raw);
+        if(httpsUpgradeDialog!=null&&httpsUpgradeOwner==owner)return candidate!=null;
+        boolean busy=httpsUpgradeDialog!=null||dataDialog!=null||popupDialog!=null||contextDialog!=null
+                ||downloadPrompt!=null||downloadListDialog!=null||bookmarkImportBusy||fullscreen.owner()!=null;
+        if(!NavigationPolicy.canOfferHttps(candidate,owner.attemptedHttpsUpgrade,httpsOwnerCurrent(owner),userGestureOrRedirect,busy))return false;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Alter HTTP-Link")
+            .setMessage("Ziel: "+NavigationPolicy.displayHost(candidate)+"\n\nDer Link ist unverschlüsselt. Möchtest du dieselbe Adresse stattdessen sicher mit HTTPS öffnen? Wenn HTTPS dort nicht verfügbar ist, bleibt HTTP blockiert.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("HTTPS öffnen",(d,i)->{
+                if(httpsUpgradeDialog!=d||httpsUpgradeOwner!=owner||!httpsOwnerCurrent(owner))return;
+                if(newWindow){
+                    if(tabs.size()>=MAX_TABS){toast("Maximale Tab-Anzahl erreicht.");return;}
+                    newTab(candidate,owner.privateMode);
+                    if(active!=owner&&active!=null)active.attemptedHttpsUpgrade=candidate;
+                }else{owner.attemptedHttpsUpgrade=candidate;navigate(candidate);}
+            }).create();
+        httpsUpgradeDialog=dialog;httpsUpgradeOwner=owner;web.cancelPull();
+        dialog.setOnDismissListener(d->{if(httpsUpgradeDialog==dialog){httpsUpgradeDialog=null;httpsUpgradeOwner=null;}});
+        dialog.show();return true;
+    }
     private void configure(Tab t){
         t.session.setScrollDelegate(new GeckoSession.ScrollDelegate(){
             @Override public void onScrollChanged(GeckoSession session,int scrollX,int scrollY){
@@ -928,9 +961,16 @@ public final class GeckoTestActivity extends Activity {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest request){
                 boolean blankPopup=request.target==TARGET_WINDOW_NEW&&(request.uri==null||request.uri.isEmpty());
                 if(!live(t)||(!blankPopup&&!NavigationPolicy.allowed(request.uri))){
-                    if(live(t)){t.error="Navigation blockiert: nur HTTPS";t.secure=false;if(fullscreen.owner()==t)exitFullscreen(t,true);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}
+                    if(live(t)){
+                        if(request.hasUserGesture&&!request.isRedirect)t.attemptedHttpsUpgrade=null;
+                        boolean offered=offerHttpsUpgrade(t,request.uri,request.target==TARGET_WINDOW_NEW,request.hasUserGesture||request.isRedirect);
+                        t.error=offered?"HTTP blockiert – sichere Alternative möglich":"Navigation blockiert: nur HTTPS";
+                        t.secure=false;t.loading=false;if(fullscreen.owner()==t)exitFullscreen(t,true);
+                        setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);
+                    }
                     return GeckoResult.deny();
                 }
+                if(request.hasUserGesture&&!request.isRedirect)t.attemptedHttpsUpgrade=null;
                 // Normal redirect and window.opener semantics are left to Gecko.
                 return GeckoResult.allow();
             }
@@ -951,8 +991,12 @@ public final class GeckoTestActivity extends Activity {
             @Override public void onCanGoBack(GeckoSession s,boolean b){if(live(t)){t.back=b;if(active==t)refresh(false);}}
             @Override public void onCanGoForward(GeckoSession s,boolean b){if(live(t)){t.forward=b;if(active==t)refresh(false);}}
             @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession s,String uri){
-                if(!live(t)||active!=t||!foreground||tabs.size()>=MAX_TABS||
-                        (uri!=null&&!uri.isEmpty()&&!NavigationPolicy.allowed(uri)))return GeckoResult.fromValue(null);
+                if(!live(t)||active!=t||!foreground||tabs.size()>=MAX_TABS)return GeckoResult.fromValue(null);
+                if(uri!=null&&!uri.isEmpty()&&!NavigationPolicy.allowed(uri)){
+                    // A Gecko new-window request still requires explicit native user approval.
+                    offerHttpsUpgrade(t,uri,true,true);
+                    return GeckoResult.fromValue(null);
+                }
                 // Gecko opens and loads this fresh session itself. Preserve opener and
                 // POST/redirect semantics; never call open() or loadUri() from here.
                 Tab child=new Tab(t,desktop(t));configure(child);tabs.add(child);select(child);
@@ -964,9 +1008,13 @@ public final class GeckoTestActivity extends Activity {
                     if(NavigationPolicy.allowed(uri))t.uri=uri;
                     if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();
                     t.secure=false;t.securityOrigin="";t.loading=false;setRemembered(t,GeckoTabState.BLANK);
-                    t.error=(error.category==WebRequestError.ERROR_CATEGORY_SECURITY||
-                             error.category==WebRequestError.ERROR_CATEGORY_SAFEBROWSING)
-                            ?"Sicherheitsfehler – Seite blockiert":"Seite nicht geladen ("+error.code+")";
+                    boolean blockedSecurity=error.category==WebRequestError.ERROR_CATEGORY_SECURITY||
+                             error.category==WebRequestError.ERROR_CATEGORY_SAFEBROWSING;
+                    if(blockedSecurity){if(httpsUpgradeOwner==t)dismissHttpsUpgrade();t.error="Sicherheitsfehler – Seite blockiert";}
+                    else if((httpsUpgradeOwner==t&&httpsUpgradeDialog!=null)||offerHttpsUpgrade(t,uri,false,true))t.error="HTTP blockiert – sichere Alternative möglich";
+                    else if(error.code==WebRequestError.ERROR_HTTPS_ONLY)t.error="HTTPS nicht verfügbar – HTTP blockiert";
+                    else if(error.code==WebRequestError.ERROR_UNKNOWN)t.error="Unbekannter Ladefehler ("+error.code+")";
+                    else t.error="Seite nicht geladen ("+error.code+")";
                     if(fullscreen.owner()==t)exitFullscreen(t,true);
                     if(active==t)refresh(true);
                 }
@@ -980,7 +1028,8 @@ public final class GeckoTestActivity extends Activity {
                 if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();
                 if(fullscreen.owner()==t)exitFullscreen(t,true);
                 if(findOwner==t)closeFind();
-                if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
+                if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert: nur HTTPS";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
+                if(httpsUpgradeOwner==t)dismissHttpsUpgrade();
                 clearRememberedForChange(t,uri);
                 t.uri=uri;t.secure=false;t.securityOrigin="";t.loading=true;t.error="";t.progress=0;t.scrollY=0;
                 if(active==t){attachSelected(t);refresh(true);}
@@ -1019,9 +1068,13 @@ public final class GeckoTestActivity extends Activity {
         });
         t.session.setPromptDelegate(new GeckoSession.PromptDelegate(){
             @Override public GeckoResult<PromptResponse> onPopupPrompt(GeckoSession s,PopupPrompt prompt){
-                if(!live(t)||active!=t||!foreground||popupDialog!=null||contextDialog!=null||tabs.size()>=MAX_TABS||
-                        (prompt.targetUri!=null&&!prompt.targetUri.isEmpty()&&!NavigationPolicy.allowed(prompt.targetUri)))
+                if(!live(t)||active!=t||!foreground||popupDialog!=null||contextDialog!=null||tabs.size()>=MAX_TABS)
                     return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
+                if(prompt.targetUri!=null&&!prompt.targetUri.isEmpty()&&!NavigationPolicy.allowed(prompt.targetUri)){
+                    offerHttpsUpgrade(t,prompt.targetUri,true,true);
+                    return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
+                }
+                if(httpsUpgradeDialog!=null)return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
                 if(fullscreen.owner()==t)exitFullscreen(t,true);
                 GeckoResult<PromptResponse> result=new GeckoResult<>();
                 final boolean[] done={false};
@@ -1062,7 +1115,7 @@ public final class GeckoTestActivity extends Activity {
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
-                exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
+                dismissHttpsUpgrade();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
                 active=null;lastNormal=null;saveTabs();newTab("about:blank",false);protectPrivateScreens();
@@ -1453,7 +1506,7 @@ public final class GeckoTestActivity extends Activity {
         showDataDialog(dialog);
     }
     private boolean cacheOperationBusy(){
-        if(cacheClearing||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
+        if(cacheClearing||httpsUpgradeDialog!=null||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
                 bookmarkImportBusy||popupDialog!=null||contextDialog!=null||fullscreen.owner()!=null)return true;
         for(Tab t:tabs)if(t.loading)return true;
         for(GeckoDownloads.Job job:downloads.snapshot()){
@@ -1558,7 +1611,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1569,7 +1622,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();

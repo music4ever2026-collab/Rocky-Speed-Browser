@@ -21,13 +21,20 @@ final class NavigationPolicy {
     static String externalLink(String action,String raw) {
         if(!"android.intent.action.VIEW".equals(action)||raw==null)return null;
         if(https(raw)!=null)return raw;
-        if(raw.regionMatches(true,0,"http://",0,7)){
-            String upgraded="https://"+raw.substring(7);
-            URI uri=https(upgraded);
-            // Do not guess the HTTPS port of an explicitly addressed HTTP service.
-            if(uri!=null&&uri.getPort()==-1)return upgraded;
-        }
-        return null;
+        return httpsAlternative(raw);
+    }
+    /** Exact scheme substitution only. Never return an HTTP URL, infer a port,
+     * unwrap a redirect parameter, reconstruct a POST or accept credentials. */
+    static String httpsAlternative(String raw){
+        if(raw==null||!raw.regionMatches(true,0,"http://",0,7))return null;
+        String upgraded="https://"+raw.substring(7);
+        URI uri=https(upgraded);
+        return uri!=null&&uri.getPort()==-1&&uri.getRawAuthority().equalsIgnoreCase(uri.getHost())?upgraded:null;
+    }
+    static boolean canOfferHttps(String proposed,String attempted,boolean foregroundOwner,
+                                 boolean userGestureOrRedirect,boolean dialogBusy){
+        return https(proposed)!=null&&foregroundOwner&&userGestureOrRedirect&&!dialogBusy
+            &&!proposed.equals(attempted);
     }
     static boolean allowed(String raw) {
         return https(raw) != null || "about:blank".equals(raw) || "about:license".equals(raw)
@@ -46,6 +53,7 @@ final class NavigationPolicy {
         if(raw==null||raw.length()>32768||raw.chars().anyMatch(c->c<32||c==127))return null;
         String t=raw.trim();if(t.isEmpty())return null;
         if(allowed(t))return t;
+        String alternative=httpsAlternative(t);if(alternative!=null)return alternative;
         // An explicitly typed scheme, path, userinfo, or malformed URL is not sent to search.
         if(t.contains(":")||t.startsWith("/")||t.contains("\\")||t.contains("@"))return null;
         if(!t.contains(" ")&&(t.contains(".")||"localhost".equalsIgnoreCase(t)))return typed(t);

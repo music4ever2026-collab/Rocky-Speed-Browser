@@ -41,11 +41,34 @@ public class NavigationPolicyTest {
         assertEquals("https://192.168.4.1",NavigationPolicy.addressInput("192.168.4.1",SearchEngine.GOOGLE));
     }
     @Test public void addressBarNeverSearchesUnsupportedOrMalformedUrls(){
-        for(String u:new String[]{"http://example.org","https://bad domain","file:///tmp/x","intent://x","https://a@b.example/","www.bad domain","/private/path","bad@account","site?token=placeholder"})
+        for(String u:new String[]{"http://example.org:8080","https://bad domain","file:///tmp/x","intent://x","https://a@b.example/","www.bad domain","/private/path","bad@account","site?token=placeholder"})
             assertNull(NavigationPolicy.addressInput(u,SearchEngine.GOOGLE));
     }
     @Test public void addressBarRejectsEmptyAndControlInput(){
         assertNull(NavigationPolicy.addressInput("  ",SearchEngine.GOOGLE));
         assertNull(NavigationPolicy.addressInput("abc\nxyz",SearchEngine.GOOGLE));
+    }
+    @Test public void oldHttpLinksHaveAnExactHttpsAlternativeOnly(){
+        assertEquals("https://example.org/doc.pdf?x=a%2Fb#p",NavigationPolicy.httpsAlternative("http://example.org/doc.pdf?x=a%2Fb#p"));
+        assertEquals("https://example.org/",NavigationPolicy.addressInput("http://example.org/",SearchEngine.GOOGLE));
+        assertFalse(NavigationPolicy.allowed("http://example.org/doc.pdf"));
+        assertNull(NavigationPolicy.httpsAlternative("https://example.org/redirect?q=http%3A%2F%2Fother.example"));
+    }
+    @Test public void noPortCredentialsMalformedOrUnsafeSchemes(){
+        for(String u:new String[]{"http://example.org:80/a","http://example.org:/a","http://example.org:443/a","http://user@example.org","http://example.org/a b","http://example.org\\\\@evil.example","https://example.org","intent://example.org","http:///path","javascript:alert(1)"})
+            assertNull(u,NavigationPolicy.httpsAlternative(u));
+    }
+    @Test public void httpsOfferRequiresActualVisibleOwnerAndGestureOrRedirect(){
+        String target="https://example.org/file";
+        assertTrue(NavigationPolicy.canOfferHttps(target,null,true,true,false));
+        assertFalse(NavigationPolicy.canOfferHttps(target,null,false,true,false));
+        assertFalse(NavigationPolicy.canOfferHttps(target,null,true,false,false));
+        assertFalse(NavigationPolicy.canOfferHttps(target,null,true,true,true));
+        assertFalse(NavigationPolicy.canOfferHttps("http://example.org/file",null,true,true,false));
+    }
+    @Test public void alreadyAttemptedAlternativeCannotLoop(){
+        String target="https://example.org/file";
+        assertFalse(NavigationPolicy.canOfferHttps(target,target,true,true,false));
+        assertTrue(NavigationPolicy.canOfferHttps(target,"https://other.example/",true,true,false));
     }
 }
