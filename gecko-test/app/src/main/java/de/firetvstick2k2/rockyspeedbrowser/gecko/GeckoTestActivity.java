@@ -1224,8 +1224,14 @@ public final class GeckoTestActivity extends Activity {
                 active=null;lastNormal=null;saveTabs();newTab("about:blank",false);protectPrivateScreens();
             }).show();
     }
-    private void menuAction(PopupMenu m,String title,boolean enabled,Runnable run){
-        m.getMenu().add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{run.run();return true;});
+    private boolean menuOwnerCurrent(Tab owner){
+        return foreground&&live(owner)&&active==owner;
+    }
+    private void menuAction(android.view.Menu menu,Tab owner,String title,boolean enabled,Runnable run){
+        menu.add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{
+            if(menuOwnerCurrent(owner))run.run();
+            return true;
+        });
     }
     private void requestDownload(Tab owner,WebResponse response){
         if(response==null||response.body==null)return;
@@ -1368,49 +1374,71 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     private void showMenu(View anchor){
-        dismissSuggestions();Tab t=active;boolean opened=t!=null&&t.session.isOpen();
-        boolean privateMode=isPrivateActive();
+        dismissSuggestions();Tab t=active;
+        if(!menuOwnerCurrent(t))return;
+        boolean opened=t.session.isOpen(),privateMode=t.privateMode;
         PopupMenu m=new PopupMenu(this,anchor);
-        menuAction(m,"Adresse eingeben / suchen",true,this::focusAddress);
-        menuAction(m,"Zurück",opened&&t.back,()->historyPage(false));
-        menuAction(m,"Vorwärts",opened&&t.forward,()->historyPage(true));
-        menuAction(m,opened&&t.loading?"Stopp":"Neu laden",opened,this::reloadPage);
-        menuAction(m,"Website-Meldungen",opened&&(NavigationPolicy.https(t.uri)!=null||!t.error.isEmpty()),this::showConnectionInfo);
+        android.view.Menu main=m.getMenu();
+        if(!privateMode){
+            menuAction(main,t,"Lesezeichen",true,()->showBookmarks(""));
+            menuAction(main,t,"Verlauf",true,this::showHistory);
+            menuAction(main,t,"Downloads",true,this::showDownloads);
+        }
+        if(privateMode)menuAction(main,t,"Normaler Tab",true,()->newTab("about:blank",false));
+        else menuAction(main,t,"Privates Fenster",true,this::openPrivateTab);
+        if(hasPrivateTabs())menuAction(main,t,"Private Tabs schließen",true,this::confirmClosePrivateTabs);
+
+        boolean notices=opened&&(NavigationPolicy.https(t.uri)!=null||!t.error.isEmpty());
+        // Warnings stay quickly accessible; normal connection details live in
+        // Seitenaktionen and are also available by long-press on the menu button.
+        if(notices&&websiteWarningIcon)menuAction(main,t,"Website-Meldungen",true,this::showConnectionInfo);
+        android.view.SubMenu pageActions=main.addSubMenu("Seitenaktionen");
+        menuAction(pageActions,t,"Adresse eingeben / suchen",true,this::focusAddress);
+        menuAction(pageActions,t,"Zurück",opened&&t.back,()->historyPage(false));
+        menuAction(pageActions,t,"Vorwärts",opened&&t.forward,()->historyPage(true));
+        boolean wasLoading=t.loading;
+        menuAction(pageActions,t,opened&&wasLoading?"Stopp":"Neu laden",opened,()->{
+            if(t.loading==wasLoading)reloadPage();else toast("Ladezustand geändert. Bitte Menü erneut öffnen.");
+        });
         String bookmark=opened&&!privateMode?GeckoListPolicy.bookmarkUri(t.uri):null;
         boolean saved=bookmark!=null&&lists.find(bookmark)!=null;
-        menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&!privateMode&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
-        menuAction(m,"Lesezeichen",!privateMode,()->showBookmarks(""));
-        menuAction(m,"Verlauf",!privateMode,this::showHistory);
-        menuAction(m,"Downloads",!privateMode,this::showDownloads);
+        if(!privateMode)menuAction(pageActions,t,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&bookmark!=null&&!t.loading&&t.secure,this::bookmarkPage);
         if(opened&&GeckoDownloads.supported()&&GeckoImageSavePolicy.directImage(t.uri,privateMode)
                 &&contextValid(t,t.uri,t.uri,true)){
             String imagePage=t.uri;
-            menuAction(m,"Bild speichern",true,()->beginImageSave(t,imagePage,imagePage,imagePage));
+            menuAction(pageActions,t,"Bild speichern",true,()->beginImageSave(t,imagePage,imagePage,imagePage));
         }
-        menuAction(m,"Google Passwortmanager",opened&&!privateMode,()->{if(!isPrivateActive())navigate("https://passwords.google.com/");});
-        if(privateMode)menuAction(m,"Normaler Tab",true,()->newTab("about:blank",false));
-        else menuAction(m,"Privates Fenster",true,this::openPrivateTab);
-        if(hasPrivateTabs())menuAction(m,"Private Tabs schließen",true,this::confirmClosePrivateTabs);
         boolean page=opened&&!t.loading&&t.error.isEmpty()&&NavigationPolicy.https(t.uri)!=null;
-        menuAction(m,"Desktop-Modus: "+(opened&&desktop(t)?"EIN":"AUS"),page||(opened&&isHome(t)),this::toggleDesktop);
-        menuAction(m,"Seitensuche",page,this::showFind);
-        menuAction(m,"Adresse teilen",!privateMode&&page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
-        menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
-        menuAction(m,"Browserdaten",!privateMode,this::showBrowserData);
-        menuAction(m,"Einstellungen",!privateMode,this::showSettings);
-        menuAction(m,"Über Rocky Gecko",true,this::showAbout);
+        menuAction(pageActions,t,"Desktop-Modus: "+(opened&&desktop(t)?"EIN":"AUS"),page||(opened&&isHome(t)),this::toggleDesktop);
+        menuAction(pageActions,t,"Seitensuche",page,this::showFind);
+        if(!privateMode)menuAction(pageActions,t,"Adresse teilen",page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
+        menuAction(pageActions,t,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
+        menuAction(pageActions,t,"Website-Meldungen",notices,this::showConnectionInfo);
+        // Keep About reachable in private mode, without exposing normal settings.
+        if(privateMode)menuAction(main,t,"Über Rocky Gecko",true,this::showAbout);
+        else menuAction(main,t,"Einstellungen",true,this::showSettings);
         m.show();
     }
     private void showSettings(){
-        if(isPrivateActive())return;
+        Tab owner=active;if(!menuOwnerCurrent(owner)||owner.privateMode)return;
+        List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
+        labels.add("Suchmaschine: "+searchEngine.label);actions.add(this::showSearchProviders);
+        labels.add("Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"));actions.add(this::historySettings);
+        labels.add("Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS"));actions.add(this::restoreTabsSettings);
+        labels.add("Runterziehen zum Aktualisieren: "+(pullRefreshEnabled?"EIN":"AUS"));actions.add(()->{
+            pullRefreshEnabled=!pullRefreshEnabled;browserSettings.edit().putBoolean("pull-refresh",pullRefreshEnabled).apply();
+            web.cancelPull();toast("Runterziehen: "+(pullRefreshEnabled?"EIN":"AUS"));
+        });
+        labels.add("Browserdaten");actions.add(this::showBrowserData);
+        labels.add("Google Passwortmanager");actions.add(()->{
+            if(owner.session.isOpen())navigate("https://passwords.google.com/");
+            else toast("Bitte zuerst einen Browser-Tab öffnen.");
+        });
+        labels.add("Über Rocky Gecko");actions.add(this::showAbout);
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
-            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Browserdaten","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS"),"Runterziehen zum Aktualisieren: "+(pullRefreshEnabled?"EIN":"AUS")},(d,i)->{
-                if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)showBrowserData();else if(i==3)restoreTabsSettings();else{
-                    pullRefreshEnabled=!pullRefreshEnabled;browserSettings.edit().putBoolean("pull-refresh",pullRefreshEnabled).apply();
-                    web.cancelPull();toast("Runterziehen: "+(pullRefreshEnabled?"EIN":"AUS"));
-                }
-            })
-            .setNegativeButton("Schließen",null).show();
+            .setItems(labels.toArray(new String[0]),(dialog,i)->{
+                if(menuOwnerCurrent(owner)&&!owner.privateMode&&i>=0&&i<actions.size())actions.get(i).run();
+            }).setNegativeButton("Schließen",null).show();
     }
     private EditText dialogInput(String value,String hint){
         EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);e.setHint(hint);e.setSelectAllOnFocus(true);
