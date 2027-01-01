@@ -398,7 +398,7 @@ public final class GeckoTestActivity extends Activity {
         fullscreenOrigin.setTextColor(t.privateMode?PRIVATE:FG);
         chrome.setVisibility(View.GONE);restoreToolbar.setVisibility(View.GONE);
         fullscreenControls.setVisibility(View.VISIBLE);
-        setImmersive(true);
+        applyFullscreenSystemBars(true);
         // Keep origin, exit affordance, privacy flag and the existing Gecko session.
     }
     private void exitFullscreen(Tab t,boolean tellEngine){
@@ -407,12 +407,12 @@ public final class GeckoTestActivity extends Activity {
             fullscreenControls.setVisibility(View.GONE);fullscreenOrigin.setText("");
             chrome.setVisibility(View.VISIBLE);
             restoreToolbar.setVisibility(toolbarHidden?View.VISIBLE:View.GONE);
-            setImmersive(false);
+            applyFullscreenSystemBars(false);
         }
         if(tellEngine)requestEngineExit(t);
     }
     @SuppressWarnings("deprecation")
-    private void setImmersive(boolean enabled){
+    private void applyFullscreenSystemBars(boolean enabled){
         View decor=getWindow().getDecorView();
         if(android.os.Build.VERSION.SDK_INT>=30){
             android.view.WindowInsetsController controller=getWindow().getInsetsController();
