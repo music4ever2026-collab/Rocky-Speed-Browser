@@ -50,6 +50,10 @@ public final class GeckoTestActivity extends Activity {
     private GeckoDownloads downloads;
     private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog,dataDialog,httpsUpgradeDialog;
     private Tab httpsUpgradeOwner;
+    private AlertDialog tabOverviewDialog;
+    private LinearLayout tabOverviewRows;
+    private List<Tab> tabOverviewTabs=new ArrayList<>();
+    private List<String> tabOverviewLabels=new ArrayList<>();
     private Tab contextOwner,imageOwner;
     private long imageEpoch;
     private boolean imageFetchBusy,imageDownloadPrompt;
@@ -600,6 +604,7 @@ public final class GeckoTestActivity extends Activity {
         if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs. Bitte einen Tab schließen und den Link erneut öffnen.");return;}
         if(!uri.equals(incoming.getDataString()))toast("HTTP-Link wird ausschließlich als HTTPS geöffnet.");
         if(downloadListDialog!=null)downloadListDialog.dismiss();
+        dismissTabOverview();
         // Always open a normal, independent tab. Existing pages, including login
         // popups, are not overwritten. New tabs inherit the explicit desktop default.
         if(isPrivateActive())toast("Externer Link öffnet einen normalen Tab.");
@@ -667,6 +672,7 @@ public final class GeckoTestActivity extends Activity {
         if(destroyed||status==null)return;
         if(web!=null&&!canPullRefresh())web.cancelPull();
         count.setText(Integer.toString(tabs.size()));
+        refreshTabOverview();
         Tab t=active;if(t==null)return;
         count.setTextColor(t.privateMode?PRIVATE:BLUE);
         if(privateHomeNote!=null)privateHomeNote.setVisibility(t.privateMode?View.VISIBLE:View.GONE);
@@ -986,7 +992,7 @@ public final class GeckoTestActivity extends Activity {
                     t.uri=uri;
                     if(!t.loading&&t.secure)rememberConfirmed(t);else clearRememberedForChange(t,uri);
                 }
-                if(active==t){attachSelected(t);refresh(true);}
+                if(active==t){attachSelected(t);refresh(true);}else refreshTabOverview();
             }
             @Override public void onCanGoBack(GeckoSession s,boolean b){if(live(t)){t.back=b;if(active==t)refresh(false);}}
             @Override public void onCanGoForward(GeckoSession s,boolean b){if(live(t)){t.forward=b;if(active==t)refresh(false);}}
@@ -1096,22 +1102,60 @@ public final class GeckoTestActivity extends Activity {
         });
     }
     private void showTabs(){
-        if(tabs.isEmpty())return;
+        if(destroyed||!foreground||tabs.isEmpty())return;
+        if(tabOverviewDialog!=null&&tabOverviewDialog.isShowing()){refreshTabOverview();return;}
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);list.setPadding(dp(12),dp(4),dp(12),dp(4));
         ScrollView scroll=new ScrollView(this);scroll.addView(list);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Tabs").setView(scroll).setNeutralButton("Alle Tabs schließen",(d,i)->confirmCloseAllTabs()).setNegativeButton("Schließen",null).create();
-        int index=0;
-        for(Tab t:new ArrayList<>(tabs)){
-            java.net.URI u=NavigationPolicy.https(t.uri);String label=u==null?(isHome(t)?"Startseite":"Lokale Seite"):u.getHost();
-            String tabLabel=(t==active?"● ":"")+(++index)+". "+(t.privateMode?isPrivateActive()?"PRIVAT · "+label:"Privater Tab":label);
-            LinearLayout row=row();Button open=button(tabLabel,"Tab auswählen",()->{dialog.dismiss();if(live(t))select(t);});
-            if(t.privateMode)open.setTextColor(PRIVATE);
-            open.setEllipsize(TextUtils.TruncateAt.END);open.setSingleLine(true);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
-            addButton(row,button("×","Tab schließen",()->{dialog.dismiss();close(t);}));
-            list.addView(row,new LinearLayout.LayoutParams(-1,-2));
-        }
+        tabOverviewDialog=dialog;tabOverviewRows=list;
+        tabOverviewTabs=new ArrayList<>();tabOverviewLabels=new ArrayList<>();
+        dialog.setOnDismissListener(d->{
+            if(tabOverviewDialog==dialog){
+                tabOverviewDialog=null;tabOverviewRows=null;
+                tabOverviewTabs.clear();tabOverviewLabels.clear();
+            }
+        });
+        // Dialog windows need their own screenshot protection in private mode.
+        if(hasPrivateTabs()&&dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        refreshTabOverview();
         dialog.show();
     }
+    private void refreshTabOverview(){
+        AlertDialog dialog=tabOverviewDialog;
+        LinearLayout list=tabOverviewRows;
+        if(destroyed||dialog==null||list==null)return;
+        // Never remove protection from an already displayed dialog. The next
+        // overview will inherit the current privacy state.
+        if(hasPrivateTabs()&&dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        List<Tab> current=new ArrayList<>(tabs);
+        List<String> labels=new ArrayList<>();
+        int index=0;
+        for(Tab t:current){
+            java.net.URI u=NavigationPolicy.https(t.uri);String label=u==null?(isHome(t)?"Startseite":"Lokale Seite"):u.getHost();
+            labels.add((t==active?"● ":"")+(++index)+". "+(t.privateMode?isPrivateActive()?"PRIVAT · "+label:"Privater Tab":label));
+        }
+        // Progress callbacks must not rebuild unchanged rows or steal scrolling.
+        if(current.equals(tabOverviewTabs)&&labels.equals(tabOverviewLabels))return;
+        tabOverviewTabs=current;tabOverviewLabels=labels;
+        list.removeAllViews();
+        for(int i=0;i<current.size();i++){
+            Tab t=current.get(i);
+            LinearLayout row=row();Button open=button(labels.get(i),"Tab auswählen",()->{
+                if(tabOverviewDialog!=dialog||!foreground||!live(t))return;
+                dialog.dismiss();select(t);
+            });
+            if(t.privateMode)open.setTextColor(PRIVATE);
+            open.setEllipsize(TextUtils.TruncateAt.END);open.setSingleLine(true);row.addView(open,new LinearLayout.LayoutParams(0,dp(52),1));
+            addButton(row,button("×","Tab schließen",()->{
+                if(tabOverviewDialog!=dialog||!foreground||!live(t))return;
+                // Keep the overview itself open; close() retains the normal
+                // session-selection, private-mode and last-tab rules.
+                close(t);refreshTabOverview();
+            }));
+            list.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        }
+    }
+    private void dismissTabOverview(){if(tabOverviewDialog!=null)tabOverviewDialog.dismiss();}
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
@@ -1611,7 +1655,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1622,7 +1666,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
