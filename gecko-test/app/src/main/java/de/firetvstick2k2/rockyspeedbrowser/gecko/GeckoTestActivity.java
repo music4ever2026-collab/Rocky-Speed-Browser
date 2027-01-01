@@ -107,6 +107,8 @@ public final class GeckoTestActivity extends Activity {
     private ArrayAdapter<String> downloadAdapter;
     private List<GeckoDownloads.Job> displayedDownloads=new ArrayList<>();
     private List<String> displayedDownloadLabels=new ArrayList<>();
+    // UI-only sampling; no download state, streams or persistence are changed.
+    private final java.util.IdentityHashMap<GeckoDownloads.Job,GeckoDownloadRate> downloadRates=new java.util.IdentityHashMap<>();
     private final android.os.Handler downloadUi=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable downloadTick=this::refreshDownloads;
     private ScrollView suggestions;
@@ -1496,10 +1498,10 @@ public final class GeckoTestActivity extends Activity {
         wrap.addView(downloadListView,new LinearLayout.LayoutParams(-1,Math.min(dp(420),Math.max(dp(180),root.getHeight()/2))));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Downloads").setView(wrap)
             .setNegativeButton("Schließen",null).create();
-        downloadListDialog=dialog;displayedDownloadLabels=new ArrayList<>();displayedDownloads=new ArrayList<>();
+        downloadListDialog=dialog;downloadRates.clear();displayedDownloadLabels=new ArrayList<>();displayedDownloads=new ArrayList<>();
         dialog.setOnDismissListener(d->{
             downloadUi.removeCallbacks(downloadTick);
-            if(downloadListDialog==dialog){downloadListDialog=null;downloadListView=null;downloadAdapter=null;downloadSearch=null;downloadFilter=null;displayedDownloads=new ArrayList<>();displayedDownloadLabels=new ArrayList<>();}
+            if(downloadListDialog==dialog){downloadRates.clear();downloadListDialog=null;downloadListView=null;downloadAdapter=null;downloadSearch=null;downloadFilter=null;displayedDownloads=new ArrayList<>();displayedDownloadLabels=new ArrayList<>();}
         });
         dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);refreshDownloads();
     }
@@ -1510,7 +1512,22 @@ public final class GeckoTestActivity extends Activity {
         String query=downloadSearch==null?"":downloadSearch.getText().toString();
         int filter=downloadFilter==null?0:downloadFilter.getSelectedItemPosition();
         List<GeckoDownloads.Job> all=downloads.snapshot(),now=new ArrayList<>();List<String> labels=new ArrayList<>();
-        for(GeckoDownloads.Job job:all)if(GeckoLocalSearch.downloadMatches(query,filter,job.name,job.mime,job.state.get().name())){now.add(job);labels.add(job.label());}
+        long time=android.os.SystemClock.elapsedRealtime();
+        downloadRates.keySet().removeIf(job->!all.contains(job)||job.state.get()!=GeckoDownloads.State.RUNNING);
+        for(GeckoDownloads.Job job:all){
+            GeckoDownloads.State state=job.state.get();
+            String extra="";
+            if(state==GeckoDownloads.State.RUNNING){
+                GeckoDownloadRate sample=downloadRates.get(job);
+                if(sample==null){sample=new GeckoDownloadRate();downloadRates.put(job,sample);}
+                extra=sample.observe(time,job.bytes,job.total);
+            }
+            if(GeckoLocalSearch.downloadMatches(query,filter,job.name,job.mime,job.state.get().name())){
+                now.add(job);String label=job.label();
+                if(job.state.get()==GeckoDownloads.State.RUNNING&&!extra.isEmpty())label+="\n"+extra;
+                labels.add(label);
+            }
+        }
         if(labels.isEmpty())labels.add(all.isEmpty()?"Noch keine Downloads.":"Keine passenden Downloads.");
         if(!labels.equals(displayedDownloadLabels)){
             int first=downloadListView.getFirstVisiblePosition();View top=downloadListView.getChildAt(0);int offset=top==null?0:top.getTop();
@@ -2224,7 +2241,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(siteDataClearing||waitingForSiteData){if(!waitingForSiteData)beginSiteDataWait();else refreshSiteDataWait();return;}if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();processBookmarkExport();resumeWebsiteFile();}
-    @Override protected void onPause(){saveTabs();foreground=false;cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;downloadRates.clear();cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -2235,7 +2252,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        cancelSourceView();sourceUi.removeCallbacksAndMessages(null);sourceWorker.shutdownNow();cancelWebsiteUpload();uploadWorker.shutdownNow();siteDataUi.removeCallbacks(siteDataTick);saveTabs();dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();clearBookmarkExport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        downloadRates.clear();cancelSourceView();sourceUi.removeCallbacksAndMessages(null);sourceWorker.shutdownNow();cancelWebsiteUpload();uploadWorker.shutdownNow();siteDataUi.removeCallbacks(siteDataTick);saveTabs();dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();clearBookmarkExport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs)){if(t.session.isOpen())t.session.close();eraseTabUploads(t);}
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
