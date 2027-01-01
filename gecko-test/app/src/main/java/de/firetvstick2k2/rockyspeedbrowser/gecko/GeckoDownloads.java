@@ -29,12 +29,13 @@ final class GeckoDownloads {
     static final class Job {
         volatile String name;
         final String mime;
-        final long total;
+        final long total,limit;
         volatile long bytes;
         volatile Uri uri;
         volatile InputStream input;
         final AtomicReference<State> state=new AtomicReference<>(State.RUNNING);
-        Job(String n,String m,long length,InputStream stream){name=n;mime=m;total=length;input=stream;}
+        Job(String n,String m,long length,InputStream stream){this(n,m,length,stream,GeckoDownloadPolicy.HARD_LIMIT);}
+        Job(String n,String m,long length,InputStream stream,long maxBytes){name=n;mime=m;total=length;input=stream;limit=maxBytes;}
         String label(){
             State s=state.get();String info=s==State.RUNNING?"Lädt · "+GeckoDownloadPolicy.progress(bytes,total):
                 s==State.SAVING?"Wird gespeichert":s==State.COMPLETE?"Fertig · "+GeckoDownloadPolicy.bytes(bytes):
@@ -82,8 +83,11 @@ final class GeckoDownloads {
         return n<2;
     }
     synchronized boolean start(String name,String mime,long length,InputStream input){
-        if(input==null||!canStart()||length>GeckoDownloadPolicy.HARD_LIMIT)return false;
-        Job job=new Job(name,mime,length,input);jobs.add(0,job);
+        return start(name,mime,length,input,GeckoDownloadPolicy.HARD_LIMIT);
+    }
+    synchronized boolean start(String name,String mime,long length,InputStream input,long limit){
+        if(input==null||!canStart()||limit<=0||limit>GeckoDownloadPolicy.HARD_LIMIT||length < -1||length>limit)return false;
+        Job job=new Job(name,mime,length,input,limit);jobs.add(0,job);
         try{worker.execute(()->transfer(job));return true;}catch(RejectedExecutionException e){jobs.remove(job);return false;}
     }
     void discard(InputStream input){
@@ -147,12 +151,12 @@ final class GeckoDownloads {
                 while((n=in.read(buffer))!=-1){
                     if(closed||job.state.get()!=State.RUNNING)throw new IOException("cancelled");
                     if(n==0)continue;
-                    if(job.bytes>GeckoDownloadPolicy.HARD_LIMIT-n)throw new IOException("limit");
+                    if(job.bytes>job.limit-n)throw new IOException("limit");
                     out.write(buffer,0,n);job.bytes+=n;
                 }
                 out.flush();
             }
-            if(!GeckoDownloadPolicy.complete(job.bytes,job.total))throw new IOException("length");
+            if(job.bytes>job.limit||!GeckoDownloadPolicy.complete(job.bytes,job.total))throw new IOException("length");
             if(closed||!job.state.compareAndSet(State.RUNNING,State.SAVING))throw new IOException("cancelled");
             ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);
             if(resolver.update(dst,done,null,null)!=1)throw new IOException("publish");
