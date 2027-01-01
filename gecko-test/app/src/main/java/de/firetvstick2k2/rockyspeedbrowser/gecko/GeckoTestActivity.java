@@ -31,6 +31,9 @@ public final class GeckoTestActivity extends Activity {
     private static final int MAX_TABS=GeckoTabState.MAX_TABS;
     private static final String SETTINGS="gecko-browser-settings", TAB_STATE="tab-state-v1", RESTORE_TABS="restore-tabs", DESKTOP_DEFAULT="desktop-default";
     private static GeckoRuntime runtime;
+    // One runtime-wide cache operation at a time; owned by the UI looper.
+    private static boolean cacheClearing;
+    private static long cacheClearEpoch;
     private final List<Tab> tabs=new ArrayList<>();
     private Tab active,lastNormal;
     private GeckoPullRefreshView web;
@@ -45,7 +48,7 @@ public final class GeckoTestActivity extends Activity {
     private String lastTabState;
     private GeckoLists lists;
     private GeckoDownloads downloads;
-    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog;
+    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog,dataDialog;
     private Tab contextOwner,imageOwner;
     private long imageEpoch;
     private boolean imageFetchBusy,imageDownloadPrompt;
@@ -488,7 +491,7 @@ public final class GeckoTestActivity extends Activity {
             &&t.scrollY<=0&&!t.loading&&t.error.isEmpty()&&t.secure
             &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
             &&findOwner==null&&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null
-            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&contextDialog==null&&!imageFetchBusy&&!address.hasFocus();
+            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&contextDialog==null&&dataDialog==null&&!imageFetchBusy&&!address.hasFocus();
     }
     private void showPullHint(boolean visible){
         if(pullHint!=null)pullHint.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -615,7 +618,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){dismissDataDialog();cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -1236,6 +1239,7 @@ public final class GeckoTestActivity extends Activity {
         menuAction(m,"Seitensuche",page,this::showFind);
         menuAction(m,"Adresse teilen",!privateMode&&page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
         menuAction(m,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
+        menuAction(m,"Browserdaten",!privateMode,this::showBrowserData);
         menuAction(m,"Einstellungen",!privateMode,this::showSettings);
         menuAction(m,"Über Rocky Gecko",true,this::showAbout);
         m.show();
@@ -1243,8 +1247,8 @@ public final class GeckoTestActivity extends Activity {
     private void showSettings(){
         if(isPrivateActive())return;
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
-            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Verlauf löschen","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS"),"Runterziehen zum Aktualisieren: "+(pullRefreshEnabled?"EIN":"AUS")},(d,i)->{
-                if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)confirmClearHistory();else if(i==3)restoreTabsSettings();else{
+            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Browserdaten","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS"),"Runterziehen zum Aktualisieren: "+(pullRefreshEnabled?"EIN":"AUS")},(d,i)->{
+                if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)showBrowserData();else if(i==3)restoreTabsSettings();else{
                     pullRefreshEnabled=!pullRefreshEnabled;browserSettings.edit().putBoolean("pull-refresh",pullRefreshEnabled).apply();
                     web.cancelPull();toast("Runterziehen: "+(pullRefreshEnabled?"EIN":"AUS"));
                 }
@@ -1428,9 +1432,74 @@ public final class GeckoTestActivity extends Activity {
             .setMessage(on?"Neue Besuche und lokale Adressvorschläge ausschalten? Bereits gespeicherte Webseiten bleiben bis zum Löschen erhalten.":"Nur bestätigte HTTPS-Webseiten-Herkünfte werden lokal gespeichert, ohne Pfade, Titel, Suchbegriffe, Anmeldeparameter oder Login-Domains. Keine Online-Vorschläge.")
             .setNegativeButton("Abbrechen",null).setPositiveButton(on?"Ausschalten":"Einschalten",(d,i)->{lists.setHistoryEnabled(!on);dismissSuggestions();toast(on?"Verlauf AUS":"Verlauf EIN");}).show();
     }
+    private boolean dataOwnerValid(Tab owner){
+        return foreground&&!destroyed&&owner!=null&&live(owner)&&active==owner&&!owner.privateMode;
+    }
+    private void dismissDataDialog(){if(dataDialog!=null)dataDialog.dismiss();}
+    private void showDataDialog(AlertDialog dialog){
+        dismissDataDialog();if(web!=null)web.cancelPull();dataDialog=dialog;
+        dialog.setOnDismissListener(d->{if(dataDialog==dialog)dataDialog=null;});
+        dialog.show();
+    }
+    private void showBrowserData(){
+        Tab owner=active;if(!dataOwnerValid(owner))return;
+        dismissSuggestions();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Browserdaten")
+            .setItems(new String[]{"Zwischenspeicher (Cache) löschen"+(cacheClearing?" · läuft …":""),
+                "Lokalen Verlauf löschen ("+lists.history().size()+")"},(d,i)->{
+                if(!dataOwnerValid(owner))return;
+                if(i==0)confirmClearCache(owner);else confirmClearHistory();
+            }).setNegativeButton("Schließen",null).create();
+        showDataDialog(dialog);
+    }
+    private boolean cacheOperationBusy(){
+        if(cacheClearing||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
+                bookmarkImportBusy||popupDialog!=null||contextDialog!=null||fullscreen.owner()!=null)return true;
+        for(Tab t:tabs)if(t.loading)return true;
+        for(GeckoDownloads.Job job:downloads.snapshot()){
+            GeckoDownloads.State state=job.state.get();
+            if(state==GeckoDownloads.State.RUNNING||state==GeckoDownloads.State.SAVING)return true;
+        }
+        return false;
+    }
+    private void confirmClearCache(Tab owner){
+        if(!dataOwnerValid(owner))return;
+        if(!GeckoDataPolicy.canClearCache(runtime!=null,true,hasPrivateTabs(),cacheOperationBusy())){
+            toast(hasPrivateTabs()?"Bitte zuerst private Tabs schließen.":"Bitte laufende Seiten und Downloads beenden oder warten.");return;
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Cache löschen?")
+            .setMessage("Gecko löscht nur den Netzwerk- und Bildcache aller Webseiten. Cookies, Anmeldungen, Website-Speicher, Lesezeichen, Downloads, Verlauf und Tabs bleiben erhalten. Geöffnete Webseiten können den Cache erneut füllen.")
+            .setNegativeButton("Abbrechen",null)
+            .setPositiveButton("Cache löschen",(d,i)->clearCache(owner)).create();
+        showDataDialog(dialog);
+    }
+    private void clearCache(Tab owner){
+        if(!GeckoDataPolicy.canClearCache(runtime!=null,dataOwnerValid(owner),hasPrivateTabs(),cacheOperationBusy())){
+            toast("Cache momentan nicht verfügbar. Bitte später erneut versuchen.");return;
+        }
+        cacheClearing=true;final long ticket=++cacheClearEpoch;
+        toast("Cache wird gelöscht …");
+        try{
+            runtime.getStorageController().clearData(GeckoDataPolicy.cacheFlags()).accept(
+                ignored->finishClearCache(ticket,true),error->finishClearCache(ticket,false));
+        }catch(RuntimeException e){finishClearCache(ticket,false);}
+    }
+    private void finishClearCache(long ticket,boolean success){
+        runOnUiThread(()->{
+            if(ticket!=cacheClearEpoch||!cacheClearing)return;
+            cacheClearing=false;
+            if(!destroyed&&foreground)toast(success?"Cache gelöscht.":"Cache konnte nicht vollständig gelöscht werden.");
+        });
+    }
     private void confirmClearHistory(){
-        new AlertDialog.Builder(this).setTitle("Verlauf löschen?").setMessage("Nur der lokale Gecko-Verlauf wird gelöscht. Lesezeichen, Cookies und Website-Daten bleiben unverändert.")
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{lists.clearHistory();dismissSuggestions();toast("Verlauf gelöscht.");}).show();
+        Tab owner=active;if(!dataOwnerValid(owner))return;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Lokalen Verlauf löschen?")
+            .setMessage("Nur gespeicherte Webseiten und daraus erzeugte Adressvorschläge werden entfernt. Lesezeichen, Cookies, Website-Daten, Downloads und offene Tabs (einschließlich Zurück/Vorwärts) bleiben unverändert. Ist der Verlauf eingeschaltet, werden neue Besuche weiterhin gespeichert.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(d,i)->{
+                if(!dataOwnerValid(owner))return;
+                lists.clearHistory();dismissSuggestions();toast("Lokaler Verlauf gelöscht.");
+            }).create();
+        showDataDialog(dialog);
     }
     private void showHistory(){
         if(isPrivateActive())return;
@@ -1489,7 +1558,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1500,7 +1569,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
