@@ -21,6 +21,18 @@ public class GeckoDataPolicyTest {
         assertFalse(GeckoDataPolicy.canClearCache(false,true,false,false));
         assertFalse(GeckoDataPolicy.canClearCache(true,false,false,false));
     }
+    @Test public void exactSeparateStorageFlags(){
+        assertEquals(1L,GeckoDataPolicy.cookieFlags());
+        assertEquals(16L,GeckoDataPolicy.domStorageFlags());
+        assertEquals(0L,(GeckoDataPolicy.cookieFlags()|GeckoDataPolicy.domStorageFlags())
+            &(StorageController.ClearFlags.AUTH_SESSIONS|StorageController.ClearFlags.SITE_SETTINGS|StorageController.ClearFlags.ALL_CACHES|StorageController.ClearFlags.ALL));
+    }
+    @Test public void websiteDataRequiresLoneLocalHomeAndNoPrivateOrBusyWork(){
+        assertTrue(GeckoDataPolicy.canClearSiteData(true,true,false,false,true));
+        assertFalse(GeckoDataPolicy.canClearSiteData(true,true,false,false,false));
+        assertFalse(GeckoDataPolicy.canClearSiteData(true,true,true,false,true));
+        assertFalse(GeckoDataPolicy.canClearSiteData(true,true,false,true,true));
+    }
     @Test public void rejectPrivateSessionsAndBusyOperations(){
         assertFalse(GeckoDataPolicy.canClearCache(true,true,true,false));
         assertFalse(GeckoDataPolicy.canClearCache(true,true,false,true));
