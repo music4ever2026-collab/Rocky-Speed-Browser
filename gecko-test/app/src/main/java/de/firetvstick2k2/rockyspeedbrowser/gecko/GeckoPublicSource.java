@@ -56,6 +56,25 @@ final class GeckoPublicSource {
         if(bytes.length==0)throw new IOException("Empty HTML");
         return new Result(new String(bytes,0,Math.min(bytes.length,LIMIT),charset),bytes.length>LIMIT);
     }
+    // UTF-8 may require more bytes than the original response's encoding.
+    static final int EXPORT_LIMIT=3*LIMIT;
+    static String exportName(Result result){return result.truncated?"Rocky-Quelltext-Auszug.txt":"Rocky-Quelltext.txt";}
+    static byte[] exportBytes(Result result){
+        if(result==null||result.text==null||result.text.isEmpty()||result.text.length()>LIMIT)
+            throw new IllegalArgumentException("Invalid source result");
+        byte[] bytes=result.text.getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>EXPORT_LIMIT)throw new IllegalArgumentException("Export limit");
+        return bytes;
+    }
+    static void writeExport(OutputStream out,byte[] content,BooleanSupplier cancelled)throws IOException{
+        if(out==null||content==null||content.length==0||content.length>EXPORT_LIMIT)throw new IOException("Invalid export");
+        for(int p=0;p<content.length;){
+            if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");
+            int count=Math.min(8192,content.length-p);out.write(content,p,count);p+=count;
+        }
+        if(cancelled.getAsBoolean())throw new InterruptedIOException("Cancelled");
+        out.flush();
+    }
     static int find(String text,String query,int start){
         if(query==null||query.isEmpty()||query.length()>128)return -1;
         for(int i=Math.max(0,start);i<=text.length()-query.length();i++)

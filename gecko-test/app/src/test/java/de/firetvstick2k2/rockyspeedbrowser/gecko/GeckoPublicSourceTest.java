@@ -34,4 +34,22 @@ public class GeckoPublicSourceTest {
         try{GeckoPublicSource.read(new ByteArrayInputStream(new byte[]{1}),"text/html",()->true);fail();}catch(InterruptedIOException expected){}
         try{GeckoPublicSource.read(new ByteArrayInputStream(new byte[]{1}),"image/jpeg",()->false);fail();}catch(IOException expected){}
     }
+    @Test public void exportsPreviouslyDecodedResultAsPlainUtf8()throws Exception{
+        GeckoPublicSource.Result r=new GeckoPublicSource.Result("<html>Grüße</html>",false);
+        byte[] data=GeckoPublicSource.exportBytes(r);
+        assertEquals("Rocky-Quelltext.txt",GeckoPublicSource.exportName(r));
+        ByteArrayOutputStream out=new ByteArrayOutputStream();GeckoPublicSource.writeExport(out,data,()->false);
+        assertEquals(r.text,new String(out.toByteArray(),StandardCharsets.UTF_8));
+    }
+    @Test public void truncatedNameAndExportBound(){
+        assertEquals("Rocky-Quelltext-Auszug.txt",GeckoPublicSource.exportName(new GeckoPublicSource.Result("text",true)));
+        try{GeckoPublicSource.exportBytes(new GeckoPublicSource.Result(new String(new char[GeckoPublicSource.LIMIT+1]),true));fail();}
+        catch(IllegalArgumentException expected){}
+    }
+    @Test public void cancellationDoesNotStartWrite()throws Exception{
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        try{GeckoPublicSource.writeExport(out,new byte[]{1,2,3},()->true);fail();}
+        catch(InterruptedIOException expected){}
+        assertEquals(0,out.size());
+    }
 }

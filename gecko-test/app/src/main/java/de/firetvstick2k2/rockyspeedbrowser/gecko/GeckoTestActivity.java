@@ -70,13 +70,15 @@ public final class GeckoTestActivity extends Activity {
     private boolean imageFetchBusy,imageDownloadPrompt;
     private GeckoResult<WebResponse> imageFetchResult;
     private java.io.InputStream imageProbeInput;
+    private static final int SOURCE_EXPORT_REQUEST=734;
     private SourceView sourceView;
     private final java.util.concurrent.ExecutorService sourceWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.os.Handler sourceUi=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final class SourceView {
         final Tab owner;final String page;
         GeckoResult<WebResponse> pending;java.io.InputStream input;AlertDialog dialog;
-        volatile boolean cancelled;
+        volatile boolean cancelled;boolean exportPicking,exportWriting;
+        byte[] exportBytes;android.net.Uri exportUri;
         SourceView(Tab t){owner=t;page=t.uri;}
     }
     private final java.util.concurrent.ExecutorService imageProbeWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -658,7 +660,7 @@ public final class GeckoTestActivity extends Activity {
         if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs. Bitte einen Tab schließen und den Link erneut öffnen.");return;}
         if(!uri.equals(incoming.getDataString()))toast("HTTP-Link wird ausschließlich als HTTPS geöffnet.");
         if(downloadListDialog!=null)downloadListDialog.dismiss();
-        dismissTabOverview();dismissConnectionInfo();dismissLocalSearch();cancelWebsiteUpload();
+        dismissTabOverview();dismissConnectionInfo();dismissLocalSearch();cancelSourceView();cancelWebsiteUpload();
         // Always open a normal, independent tab. Existing pages, including login
         // popups, are not overwritten. New tabs inherit the explicit desktop default.
         if(isPrivateActive())toast("Externer Link öffnet einen normalen Tab.");
@@ -1055,7 +1057,7 @@ public final class GeckoTestActivity extends Activity {
         if(r.pending!=null)try{r.pending.cancel();}catch(RuntimeException ignored){}
         r.pending=null;
         if(r.input!=null&&downloads!=null)downloads.discard(r.input);
-        r.input=null;
+        r.input=null;r.exportBytes=null;r.exportUri=null;
         if(r.dialog!=null){AlertDialog d=r.dialog;r.dialog=null;d.dismiss();}
     }
     private void sourceDialog(SourceView r,AlertDialog d){
@@ -1148,9 +1150,58 @@ public final class GeckoTestActivity extends Activity {
         }),new LinearLayout.LayoutParams(0,dp(48),2));
         draw.run();
         AlertDialog window=new AlertDialog.Builder(this).setTitle("HTML-Quelltext · anonyme Antwort").setView(wrap)
-            .setNegativeButton("Schließen",null).create();
+            .setNeutralButton("Als TXT speichern",null).setNegativeButton("Schließen",null).create();
         sourceDialog(r,window);
         if(window.getWindow()!=null)window.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        window.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->confirmSourceExport(r,result));
+    }
+    private void confirmSourceExport(SourceView r,GeckoPublicSource.Result result){
+        if(!sourceCurrent(r)||r.exportPicking||r.exportWriting)return;
+        // Transfer the existing result only; never refetch the page.
+        AlertDialog old=r.dialog;r.dialog=null;if(old!=null)old.dismiss();
+        sourceDialog(r,new AlertDialog.Builder(this).setTitle("Quelltext als TXT speichern?")
+            .setMessage((result.truncated?"Der bereits angezeigte begrenzte HTML-Auszug":"Der bereits abgerufene HTML-Text")+" wird als UTF-8-Textdatei gespeichert. Auch öffentliche Antworten können persönliche Inhalte enthalten. Wähle einen vertrauenswürdigen, möglichst lokalen Speicherort. Der ausgewählte Speicheranbieter kann die Datei verarbeiten. Keine neue Webseitenabfrage.")
+            .setNegativeButton("Abbrechen",(d,i)->{
+                if(!sourceCurrent(r)){cancelSourceView();return;}
+                r.dialog=null;d.dismiss();renderPublicSource(r,result);
+            }).setPositiveButton("Datei auswählen",(d,i)->{
+                if(!sourceCurrent(r)){cancelSourceView();return;}
+                r.dialog=null;d.dismiss();
+                try{
+                    r.exportBytes=GeckoPublicSource.exportBytes(result);r.exportPicking=true;
+                    Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TITLE,GeckoPublicSource.exportName(result))
+                        .putExtra(Intent.EXTRA_LOCAL_ONLY,true).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    startActivityForResult(save,SOURCE_EXPORT_REQUEST);
+                }catch(Exception e){sourceError(r,"TXT-Dateiauswahl nicht verfügbar.");}
+            }).create());
+    }
+    private void processSourceExport(){
+        SourceView r=sourceView;
+        if(r==null||r.exportPicking||r.exportWriting||r.exportUri==null||!foreground)return;
+        if(!sourceCurrent(r)||r.exportBytes==null){cancelSourceView();return;}
+        android.net.Uri uri=r.exportUri;byte[] content=r.exportBytes;
+        r.exportBytes=null;r.exportUri=null;r.exportWriting=true;
+        sourceDialog(r,new AlertDialog.Builder(this).setTitle("TXT wird gespeichert …")
+            .setMessage("Nur der ausgewählte Speicherort wird beschrieben. Bei Abbruch kann eine unvollständige Datei zurückbleiben.")
+            .setNegativeButton("Abbrechen",(d,i)->cancelSourceView()).setCancelable(false).create());
+        try{sourceWorker.execute(()->{
+            boolean saved=false;
+            try{
+                if(r.cancelled)throw new java.io.InterruptedIOException("Cancelled");
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new java.io.IOException("No output");
+                    GeckoPublicSource.writeExport(out,content,()->r.cancelled);
+                }
+                saved=!r.cancelled;
+            }catch(Exception ignored){}
+            final boolean complete=saved;
+            runOnUiThread(()->{
+                if(sourceView!=r)return;
+                boolean visible=sourceCurrent(r);cancelSourceView();
+                if(visible)toast(complete?"Quelltext als TXT gespeichert.":"TXT konnte nicht gespeichert werden; Datei kann unvollständig sein.");
+            });
+        });}catch(java.util.concurrent.RejectedExecutionException e){sourceError(r,"TXT-Export nicht verfügbar.");}
     }
     private void sharePage(){
         if(isPrivateActive())return;
@@ -1894,7 +1945,7 @@ public final class GeckoTestActivity extends Activity {
         AlertDialog d=uploadDialog;uploadDialog=null;if(d!=null)d.dismiss();
     }
     private GeckoResult<GeckoSession.PromptDelegate.PromptResponse> requestWebsiteFile(Tab owner,GeckoSession.PromptDelegate.FilePrompt prompt){
-        boolean busy=uploadRequest!=null||uploadWorkerBusy||popupDialog!=null||downloadPrompt!=null||downloadListDialog!=null||contextDialog!=null
+        boolean busy=sourceView!=null||uploadRequest!=null||uploadWorkerBusy||popupDialog!=null||downloadPrompt!=null||downloadListDialog!=null||contextDialog!=null
             ||bookmarkImportBusy||bookmarkExportOwner!=null||httpsUpgradeDialog!=null||dataDialog!=null||imageFetchBusy||siteDataClearing||fullscreen.owner()!=null;
         boolean tls=owner.secure&&NavigationPolicy.https(owner.uri)!=null&&NavigationPolicy.origin(owner.uri).equals(owner.securityOrigin);
         if(!GeckoUploadFiles.canOffer(menuOwnerCurrent(owner),!owner.privateMode,tls,!owner.loading&&owner.error.isEmpty(),
@@ -1986,6 +2037,17 @@ public final class GeckoTestActivity extends Activity {
     private void clearBookmarkImport(){bookmarkImportBusy=false;bookmarkImportOwner=null;}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==SOURCE_EXPORT_REQUEST){
+            SourceView r=sourceView;if(r==null||!r.exportPicking)return;
+            r.exportPicking=false;
+            android.net.Uri uri=resultCode==RESULT_OK&&data!=null?data.getData():null;
+            if(uri==null||!"content".equals(uri.getScheme())||uri.getQuery()!=null||uri.getFragment()!=null
+                    ||!android.provider.DocumentsContract.isDocumentUri(this,uri)||android.provider.DocumentsContract.isTreeUri(uri)
+                    ||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                cancelSourceView();if(foreground&&resultCode==RESULT_OK)toast("Kein beschreibbares einzelnes Dokument gewählt.");return;
+            }
+            r.exportUri=uri;processSourceExport();return;
+        }
         if(requestCode==WEBSITE_FILE_REQUEST){
             if(uploadRequest==null||!uploadRequest.picking)return;
             FileUpload request=uploadRequest;request.picking=false;
@@ -2064,7 +2126,7 @@ public final class GeckoTestActivity extends Activity {
         showDataDialog(dialog);
     }
     private boolean cacheOperationBusy(){
-        if(cacheClearing||siteDataClearing||httpsUpgradeDialog!=null||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
+        if(sourceView!=null||cacheClearing||siteDataClearing||httpsUpgradeDialog!=null||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
                 bookmarkImportBusy||bookmarkExportOwner!=null||uploadRequest!=null||uploadWorkerBusy||popupDialog!=null||contextDialog!=null||fullscreen.owner()!=null)return true;
         for(Tab t:tabs)if(t.loading)return true;
         for(GeckoDownloads.Job job:downloads.snapshot()){
@@ -2240,8 +2302,8 @@ public final class GeckoTestActivity extends Activity {
             Button action=dialog.getButton(which);if(action!=null)action.setTextColor(BLUE);
         }
     }
-    @Override protected void onResume(){super.onResume();foreground=true;if(siteDataClearing||waitingForSiteData){if(!waitingForSiteData)beginSiteDataWait();else refreshSiteDataWait();return;}if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();processBookmarkExport();resumeWebsiteFile();}
-    @Override protected void onPause(){saveTabs();foreground=false;downloadRates.clear();cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;if(siteDataClearing||waitingForSiteData){if(!waitingForSiteData)beginSiteDataWait();else refreshSiteDataWait();return;}if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();processBookmarkExport();processSourceExport();resumeWebsiteFile();}
+    @Override protected void onPause(){saveTabs();foreground=false;downloadRates.clear();if(sourceView==null||!sourceView.exportPicking)cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
