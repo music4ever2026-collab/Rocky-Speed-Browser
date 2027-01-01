@@ -54,6 +54,12 @@ final class GeckoLists {
     }
     void clearHistory(){history.clear();prefs.edit().remove("history").apply();}
     List<String> folders(){return new ArrayList<>(folders);}
+    List<Entry> allBookmarks(){return new ArrayList<>(bookmarks);}
+    byte[] exportBookmarks(){
+        List<GeckoBookmarkImport.Link> links=new ArrayList<>();
+        for(Entry e:bookmarks)links.add(new GeckoBookmarkImport.Link(e.url,e.title,e.folder));
+        return GeckoBookmarkExport.encode(folders(),links);
+    }
     boolean folderExists(String folder){return folder!=null&&(folder.isEmpty()||folders.contains(folder));}
     List<Entry> at(String folder){
         List<Entry> out=new ArrayList<>();for(Entry e:bookmarks)if(e.folder.equals(folder))out.add(e);return out;
