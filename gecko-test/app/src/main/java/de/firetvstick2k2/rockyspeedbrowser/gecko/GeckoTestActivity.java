@@ -63,6 +63,11 @@ public final class GeckoTestActivity extends Activity {
     private boolean findBusy;
     private Button count,homeButton,newButton,menuButton,restoreToolbar;
     private boolean narrowToolbar,toolbarHidden;
+    private final GeckoFullscreenState<Tab> fullscreen=new GeckoFullscreenState<>();
+    private LinearLayout fullscreenControls;
+    private TextView fullscreenOrigin;
+    private int previousSystemUi,previousBarsBehavior;
+    private boolean changedBarsBehavior;
     private ProgressBar progress;
     private boolean destroyed,foreground;
     private AlertDialog popupDialog;
@@ -289,6 +294,16 @@ public final class GeckoTestActivity extends Activity {
         restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
         FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
         restoreParams.setMargins(dp(6),dp(6),dp(8),dp(8));content.addView(restoreToolbar,restoreParams);restoreToolbar.setVisibility(View.GONE);
+        // Native controls stay above the website in fullscreen.
+        fullscreenControls=row();fullscreenControls.setPadding(dp(6),dp(4),dp(6),0);
+        fullscreenOrigin=new TextView(this);fullscreenOrigin.setTextSize(13);fullscreenOrigin.setTextColor(FG);
+        fullscreenOrigin.setSingleLine(true);fullscreenOrigin.setEllipsize(TextUtils.TruncateAt.END);
+        fullscreenOrigin.setPadding(dp(8),dp(5),dp(8),dp(5));fullscreenOrigin.setBackgroundColor(PANEL);
+        fullscreenControls.addView(fullscreenOrigin,new LinearLayout.LayoutParams(0,-2,1));
+        Button leave=compactButton("×","Vollbild beenden",()->exitFullscreen(fullscreen.owner(),true));
+        LinearLayout.LayoutParams leaveParams=new LinearLayout.LayoutParams(dp(48),dp(48));leaveParams.leftMargin=dp(8);
+        fullscreenControls.addView(leave,leaveParams);
+        content.addView(fullscreenControls,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));fullscreenControls.setVisibility(View.GONE);
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);root.requestFocus();root.requestApplyInsets();
     }
@@ -362,6 +377,64 @@ public final class GeckoTestActivity extends Activity {
         chrome.setPadding(dp(8),0,dp(8),0);
         toast("Leiste über ⌃ oder Android-Zurück einblenden.");
     }
+    private boolean fullscreenEligible(Tab t){
+        return live(t)&&active==t&&foreground&&t.session.isOpen()
+            &&web.getSession()==t.session&&t.secure&&t.error.isEmpty()
+            &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
+            &&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null;
+    }
+    private void requestEngineExit(Tab t){
+        if(t!=null&&t.session.isOpen())try{t.session.exitFullScreen();}catch(RuntimeException ignored){}
+    }
+    private void onEngineFullscreen(Tab t,boolean entered){
+        if(!entered){exitFullscreen(t,false);return;}
+        if(!fullscreenEligible(t)){exitFullscreen(t,true);return;}
+        if(fullscreen.owner()==t)return;
+        if(!fullscreen.begin(t,active,true)){requestEngineExit(t);return;}
+        closeFind();dismissSuggestions();
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+        if(address.hasFocus())root.requestFocus();
+        fullscreenOrigin.setText((t.privateMode?"PRIVAT · ":"Vollbild · ")+NavigationPolicy.displayHost(t.uri));
+        fullscreenOrigin.setTextColor(t.privateMode?PRIVATE:FG);
+        chrome.setVisibility(View.GONE);restoreToolbar.setVisibility(View.GONE);
+        fullscreenControls.setVisibility(View.VISIBLE);
+        setImmersive(true);
+        // Keep origin, exit affordance, privacy flag and the existing Gecko session.
+    }
+    private void exitFullscreen(Tab t,boolean tellEngine){
+        if(t==null)return;
+        if(fullscreen.end(t)){
+            fullscreenControls.setVisibility(View.GONE);fullscreenOrigin.setText("");
+            chrome.setVisibility(View.VISIBLE);
+            restoreToolbar.setVisibility(toolbarHidden?View.VISIBLE:View.GONE);
+            setImmersive(false);
+        }
+        if(tellEngine)requestEngineExit(t);
+    }
+    @SuppressWarnings("deprecation")
+    private void setImmersive(boolean enabled){
+        View decor=getWindow().getDecorView();
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            android.view.WindowInsetsController controller=getWindow().getInsetsController();
+            if(controller!=null){
+                int bars=WindowInsets.Type.statusBars()|WindowInsets.Type.navigationBars();
+                if(enabled){
+                    previousBarsBehavior=controller.getSystemBarsBehavior();changedBarsBehavior=true;
+                    controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(bars);
+                }else if(changedBarsBehavior){
+                    controller.show(bars);controller.setSystemBarsBehavior(previousBarsBehavior);changedBarsBehavior=false;
+                }
+            }
+        }else{
+            if(enabled){
+                previousSystemUi=decor.getSystemUiVisibility();
+                decor.setSystemUiVisibility(previousSystemUi|View.SYSTEM_UI_FLAG_FULLSCREEN
+                    |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }else decor.setSystemUiVisibility(previousSystemUi);
+        }
+        root.requestApplyInsets();
+    }
     private void reloadPage(){
         Tab t=active;if(t==null||!t.session.isOpen())return;
         closeFind();
@@ -398,6 +471,7 @@ public final class GeckoTestActivity extends Activity {
     private void navigate(String uri){
         Tab t=active;
         if(t==null||!t.session.isOpen()||!NavigationPolicy.allowed(uri))return;
+        if(fullscreen.owner()==t)exitFullscreen(t,true);
         closeFind();
         if(address.hasFocus())root.requestFocus();
         clearRememberedForChange(t,uri);
@@ -434,7 +508,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void closePrivateTabs(){
         boolean selected=isPrivateActive();
-        if(selected){closeFind();if(web.getSession()!=null)web.releaseSession();active=null;}
+        if(selected){if(fullscreen.owner()==active)exitFullscreen(active,true);closeFind();if(web.getSession()!=null)web.releaseSession();active=null;}
         if(popupDialog!=null&&popupOwner!=null&&popupOwner.privateMode)popupDialog.dismiss();
         for(Tab t:new ArrayList<>(tabs))if(t.privateMode){tabs.remove(t);if(t.session.isOpen())t.session.close();}
         if(selected){
@@ -478,7 +552,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -499,6 +573,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void close(Tab t){
         if(!live(t))return;
+        if(fullscreen.owner()==t)exitFullscreen(t,true);
         if(findOwner==t)closeFind();
         if(downloadPrompt!=null&&downloadPromptOwner==t)downloadPrompt.dismiss();
         if(popupDialog!=null&&popupOwner==t)popupDialog.dismiss();
@@ -645,7 +720,7 @@ public final class GeckoTestActivity extends Activity {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest request){
                 boolean blankPopup=request.target==TARGET_WINDOW_NEW&&(request.uri==null||request.uri.isEmpty());
                 if(!live(t)||(!blankPopup&&!NavigationPolicy.allowed(request.uri))){
-                    if(live(t)){t.error="Navigation blockiert: nur HTTPS";t.secure=false;setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}
+                    if(live(t)){t.error="Navigation blockiert: nur HTTPS";t.secure=false;if(fullscreen.owner()==t)exitFullscreen(t,true);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}
                     return GeckoResult.deny();
                 }
                 // Normal redirect and window.opener semantics are left to Gecko.
@@ -654,6 +729,7 @@ public final class GeckoTestActivity extends Activity {
             @Override public void onLocationChange(GeckoSession s,String uri,
                     List<GeckoSession.PermissionDelegate.ContentPermission> perms,Boolean hasUserGesture){
                 if(!live(t))return;
+                if(fullscreen.owner()==t&&!NavigationPolicy.origin(t.uri).equals(NavigationPolicy.origin(uri)))exitFullscreen(t,true);
                 if(findOwner==t&&!java.util.Objects.equals(t.uri,uri))closeFind();
                 if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.secure=false;t.error="Nicht unterstützte Seite";s.stop();setRemembered(t,GeckoTabState.BLANK);}
                 else {
@@ -681,6 +757,7 @@ public final class GeckoTestActivity extends Activity {
                     t.error=(error.category==WebRequestError.ERROR_CATEGORY_SECURITY||
                              error.category==WebRequestError.ERROR_CATEGORY_SAFEBROWSING)
                             ?"Sicherheitsfehler – Seite blockiert":"Seite nicht geladen ("+error.code+")";
+                    if(fullscreen.owner()==t)exitFullscreen(t,true);
                     if(active==t)refresh(true);
                 }
                 // No custom error-document exception APIs, no insecure retry.
@@ -690,6 +767,7 @@ public final class GeckoTestActivity extends Activity {
         t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
             @Override public void onPageStart(GeckoSession s,String uri){
                 if(!live(t))return;
+                if(fullscreen.owner()==t)exitFullscreen(t,true);
                 if(findOwner==t)closeFind();
                 if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
                 clearRememberedForChange(t,uri);
@@ -698,25 +776,27 @@ public final class GeckoTestActivity extends Activity {
             }
             @Override public void onProgressChange(GeckoSession s,int p){if(live(t)){t.progress=p;if(active==t)refresh(false);}}
             @Override public void onPageStop(GeckoSession s,boolean success){
-                if(live(t)){t.loading=false;if(!success&&t.error.isEmpty())t.error="Seite nicht vollständig geladen";rememberConfirmed(t);if(active==t){if(success)recordVisit(t);attachSelected(t);refresh(false);}}
+                if(live(t)){t.loading=false;if(!success&&t.error.isEmpty())t.error="Seite nicht vollständig geladen";if(!t.error.isEmpty()&&fullscreen.owner()==t)exitFullscreen(t,true);rememberConfirmed(t);if(active==t){if(success)recordVisit(t);attachSelected(t);refresh(false);}}
             }
             @Override public void onSecurityChange(GeckoSession s,SecurityInformation security){
                 if(!live(t))return;
                 String current=NavigationPolicy.origin(t.uri), origin=NavigationPolicy.origin(security.origin);
                 t.secure=security.isSecure&&!security.isException&&!current.isEmpty()&&current.equals(origin)
                         &&security.mixedModeActive!=SecurityInformation.CONTENT_LOADED&&security.mixedModePassive!=SecurityInformation.CONTENT_LOADED;
-                t.securityOrigin=t.secure?origin:"";if(!t.loading)rememberConfirmed(t);if(active==t){recordVisit(t);refresh(false);}
+                t.securityOrigin=t.secure?origin:"";if(!t.secure&&fullscreen.owner()==t)exitFullscreen(t,true);
+                if(!t.loading)rememberConfirmed(t);if(active==t){recordVisit(t);refresh(false);}
             }
         });
         t.session.setContentDelegate(new GeckoSession.ContentDelegate(){
+            @Override public void onFullScreen(GeckoSession session,boolean entered){onEngineFullscreen(t,entered);}
             @Override public void onExternalResponse(GeckoSession session,WebResponse response){requestDownload(t,response);}
             @Override public void onTitleChange(GeckoSession s,String title){
                 if(live(t)){t.title=title==null?"Tab":title.substring(0,Math.min(title.length(),100));if(active==t)refresh(false);}
             }
             @Override public void onCloseRequest(GeckoSession s){if(live(t)&&t.opener!=null)web.post(()->{if(live(t))close(t);});}
             @Override public void onFocusRequest(GeckoSession s){if(live(t)&&foreground&&t.opener==active)select(t);}
-            @Override public void onCrash(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab abgestürzt; bitte schließen";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
-            @Override public void onKill(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab beendet; bitte schließen";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onCrash(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onKill(GeckoSession s){if(live(t)){t.loading=false;t.secure=false;t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
         });
         t.session.setPermissionDelegate(new GeckoSession.PermissionDelegate(){
             @Override public void onAndroidPermissionsRequest(GeckoSession s,String[] permissions,Callback callback){callback.reject();}
@@ -730,6 +810,7 @@ public final class GeckoTestActivity extends Activity {
                 if(!live(t)||active!=t||!foreground||popupDialog!=null||tabs.size()>=MAX_TABS||
                         (prompt.targetUri!=null&&!prompt.targetUri.isEmpty()&&!NavigationPolicy.allowed(prompt.targetUri)))
                     return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
+                if(fullscreen.owner()==t)exitFullscreen(t,true);
                 GeckoResult<PromptResponse> result=new GeckoResult<>();
                 final boolean[] done={false};
                 java.util.function.Consumer<AllowOrDeny> finish=decision->{
@@ -769,7 +850,7 @@ public final class GeckoTestActivity extends Activity {
     private void confirmCloseAllTabs(){
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
-                closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
+                exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();}
                 active=null;lastNormal=null;saveTabs();newTab("about:blank",false);protectPrivateScreens();
@@ -801,6 +882,7 @@ public final class GeckoTestActivity extends Activity {
         String type=GeckoDownloadPolicy.header(response.headers,"Content-Type");
         String name=GeckoDownloadPolicy.fileName(response.uri,GeckoDownloadPolicy.header(response.headers,"Content-Disposition"),type);
         String mime=GeckoDownloadPolicy.mime(type,name);
+        if(fullscreen.owner()==owner)exitFullscreen(owner,true);
         final boolean[] handed={false};
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Download speichern?")
             .setMessage(name)
@@ -1098,8 +1180,9 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
+        if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
         if(findOwner!=null){closeFind();return;}
         if(toolbarHidden){showToolbar();return;}
@@ -1108,7 +1191,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();closeFind();destroyed=true;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
