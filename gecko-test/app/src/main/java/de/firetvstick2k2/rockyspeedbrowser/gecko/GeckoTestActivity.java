@@ -33,7 +33,9 @@ public final class GeckoTestActivity extends Activity {
     private static GeckoRuntime runtime;
     private final List<Tab> tabs=new ArrayList<>();
     private Tab active,lastNormal;
-    private GeckoView web;
+    private GeckoPullRefreshView web;
+    private TextView pullHint;
+    private boolean pullRefreshEnabled=true;
     private LinearLayout root,chrome,compactRow;
     private ScrollView home;
     private EditText address;
@@ -43,7 +45,11 @@ public final class GeckoTestActivity extends Activity {
     private String lastTabState;
     private GeckoLists lists;
     private GeckoDownloads downloads;
-    private AlertDialog downloadPrompt,downloadListDialog;
+    private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog;
+    private static final int BOOKMARK_IMPORT_REQUEST=731;
+    private final java.util.concurrent.ExecutorService bookmarkImportWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean bookmarkImportBusy;
+    private Tab bookmarkImportOwner;
     private Tab downloadPromptOwner;
     private ListView downloadListView;
     private ArrayAdapter<String> downloadAdapter;
@@ -82,7 +88,7 @@ public final class GeckoTestActivity extends Activity {
         String uri="about:blank", title="Neuer Tab", securityOrigin="", error="";
         String rememberedUri=GeckoTabState.BLANK, pendingRestore;
         boolean back,forward,loading,secure;
-        int progress;
+        int progress,scrollY;
         Tab(Tab parent,boolean desktop){this(parent,desktop,parent!=null&&parent.privateMode);}
         Tab(Tab parent,boolean desktop,boolean privateMode) {
             opener=parent;
@@ -106,6 +112,7 @@ public final class GeckoTestActivity extends Activity {
         browserSettings=getSharedPreferences(SETTINGS,MODE_PRIVATE);
         searchEngine=SearchEngine.fromId(readString("search-engine","GOOGLE"));
         restoreTabsEnabled=readBoolean(RESTORE_TABS,true);
+        pullRefreshEnabled=readBoolean("pull-refresh",true);
         desktopDefault=readBoolean(DESKTOP_DEFAULT,false);
         lastTabState=readString(TAB_STATE,null);
         if(!restoreTabsEnabled){
@@ -302,10 +309,14 @@ public final class GeckoTestActivity extends Activity {
         status.setMaxLines(3);chrome.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));root.addView(chrome);
-        web=new GeckoView(this);web.setAutofillEnabled(false);
+        web=new GeckoPullRefreshView(this,this::canPullRefresh,this::showPullHint,this::reloadFromPull);web.setAutofillEnabled(false);
         web.setSaveEnabled(false);web.setSaveFromParentEnabled(false);
         FrameLayout content=new FrameLayout(this);
         content.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        pullHint=homeText("↻  Loslassen zum Aktualisieren",14,FG,true);pullHint.setPadding(dp(12),dp(8),dp(12),dp(8));
+        pullHint.setBackgroundColor(PANEL);pullHint.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pullParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);pullParams.topMargin=dp(8);
+        content.addView(pullHint,pullParams);
         home=buildHome();home.setVisibility(View.GONE);content.addView(home,new FrameLayout.LayoutParams(-1,-1));
         restoreToolbar=compactButton("⌃","Browserleiste einblenden",this::showToolbar);
         FrameLayout.LayoutParams restoreParams=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
@@ -415,7 +426,7 @@ public final class GeckoTestActivity extends Activity {
         if(!fullscreenEligible(t)){exitFullscreen(t,true);return;}
         if(fullscreen.owner()==t)return;
         if(!fullscreen.begin(t,active,true)){requestEngineExit(t);return;}
-        closeFind();dismissSuggestions();
+        web.cancelPull();closeFind();dismissSuggestions();
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         if(address.hasFocus())root.requestFocus();
         fullscreenOrigin.removeCallbacks(hideFullscreenOrigin);
@@ -463,6 +474,23 @@ public final class GeckoTestActivity extends Activity {
             }else decor.setSystemUiVisibility(previousSystemUi);
         }
         root.requestApplyInsets();
+    }
+    private boolean canPullRefresh(){
+        Tab t=active;
+        return pullRefreshEnabled&&foreground&&t!=null&&live(t)&&t.session.isOpen()
+            &&web!=null&&web.getSession()==t.session&&fullscreen.owner()==null
+            &&t.scrollY<=0&&!t.loading&&t.error.isEmpty()&&t.secure
+            &&NavigationPolicy.https(t.uri)!=null&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)
+            &&findOwner==null&&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null
+            &&!bookmarkImportBusy&&bookmarkImportDialog==null&&!address.hasFocus();
+    }
+    private void showPullHint(boolean visible){
+        if(pullHint!=null)pullHint.setVisibility(visible?View.VISIBLE:View.GONE);
+    }
+    private void reloadFromPull(){
+        if(!canPullRefresh())return;
+        web.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        reloadPage();
     }
     private void reloadPage(){
         Tab t=active;if(t==null||!t.session.isOpen())return;
@@ -581,7 +609,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -619,6 +647,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void refresh(boolean updateAddress){
         if(destroyed||status==null)return;
+        if(web!=null&&!canPullRefresh())web.cancelPull();
         count.setText(Integer.toString(tabs.size()));
         Tab t=active;if(t==null)return;
         count.setTextColor(t.privateMode?PRIVATE:BLUE);
@@ -745,6 +774,11 @@ public final class GeckoTestActivity extends Activity {
                 &&NavigationPolicy.origin(t.uri).equals(t.securityOrigin))lists.record(t.uri);
     }
     private void configure(Tab t){
+        t.session.setScrollDelegate(new GeckoSession.ScrollDelegate(){
+            @Override public void onScrollChanged(GeckoSession session,int scrollX,int scrollY){
+                if(live(t)){t.scrollY=scrollY;if(active==t&&scrollY>0)web.cancelPull();}
+            }
+        });
         t.session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest request){
                 boolean blankPopup=request.target==TARGET_WINDOW_NEW&&(request.uri==null||request.uri.isEmpty());
@@ -759,6 +793,7 @@ public final class GeckoTestActivity extends Activity {
                     List<GeckoSession.PermissionDelegate.ContentPermission> perms,Boolean hasUserGesture){
                 if(!live(t))return;
                 if(fullscreen.owner()==t&&!NavigationPolicy.origin(t.uri).equals(NavigationPolicy.origin(uri)))exitFullscreen(t,true);
+                if(active==t&&!java.util.Objects.equals(t.uri,uri))web.cancelPull();
                 if(findOwner==t&&!java.util.Objects.equals(t.uri,uri))closeFind();
                 if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.secure=false;t.error="Nicht unterstützte Seite";s.stop();setRemembered(t,GeckoTabState.BLANK);}
                 else {
@@ -800,7 +835,7 @@ public final class GeckoTestActivity extends Activity {
                 if(findOwner==t)closeFind();
                 if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
                 clearRememberedForChange(t,uri);
-                t.uri=uri;t.secure=false;t.securityOrigin="";t.loading=true;t.error="";t.progress=0;
+                t.uri=uri;t.secure=false;t.securityOrigin="";t.loading=true;t.error="";t.progress=0;t.scrollY=0;
                 if(active==t){attachSelected(t);refresh(true);}
             }
             @Override public void onProgressChange(GeckoSession s,int p){if(live(t)){t.progress=p;if(active==t)refresh(false);}}
@@ -1021,8 +1056,11 @@ public final class GeckoTestActivity extends Activity {
     private void showSettings(){
         if(isPrivateActive())return;
         new AlertDialog.Builder(this).setTitle("Browser-Einstellungen")
-            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Verlauf löschen","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS")},(d,i)->{
-                if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)confirmClearHistory();else restoreTabsSettings();
+            .setItems(new String[]{"Suchmaschine: "+searchEngine.label,"Verlauf speichern: "+(lists.historyEnabled()?"EIN":"AUS"),"Verlauf löschen","Letzte Tabs merken: "+(restoreTabsEnabled?"EIN":"AUS"),"Runterziehen zum Aktualisieren: "+(pullRefreshEnabled?"EIN":"AUS")},(d,i)->{
+                if(i==0)showSearchProviders();else if(i==1)historySettings();else if(i==2)confirmClearHistory();else if(i==3)restoreTabsSettings();else{
+                    pullRefreshEnabled=!pullRefreshEnabled;browserSettings.edit().putBoolean("pull-refresh",pullRefreshEnabled).apply();
+                    web.cancelPull();toast("Runterziehen: "+(pullRefreshEnabled?"EIN":"AUS"));
+                }
             })
             .setNegativeButton("Schließen",null).show();
     }
@@ -1100,7 +1138,8 @@ public final class GeckoTestActivity extends Activity {
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(current.isEmpty()?"Lesezeichen":GeckoListPolicy.leaf(current))
             .setView(scroll).setNeutralButton("Ordner anlegen",(d,i)->addFolderDialog(current))
             .setNegativeButton("Schließen",null);
-        if(lists.canDeleteFolder(current))builder.setPositiveButton("Löschen",(d,i)->{
+        if(current.isEmpty())builder.setPositiveButton("HTML-Import",(d,i)->pickBookmarkImport());
+        else if(lists.canDeleteFolder(current))builder.setPositiveButton("Löschen",(d,i)->{
             new AlertDialog.Builder(this).setTitle("Leeren Ordner löschen?")
                 .setNegativeButton("Abbrechen",(d2,i2)->showBookmarks(current))
                 .setPositiveButton("Löschen",(d2,i2)->{lists.deleteFolder(current);showBookmarks(GeckoListPolicy.parent(current));}).show();
@@ -1141,6 +1180,60 @@ public final class GeckoTestActivity extends Activity {
         for(int which:new int[]{AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE}){
             Button action=dialog.getButton(which);if(action!=null)action.setTextColor(BLUE);
         }
+    }
+    private void pickBookmarkImport(){
+        if(isPrivateActive()||!foreground||active==null||bookmarkImportBusy){toast("Import momentan nicht verfügbar.");return;}
+        bookmarkImportOwner=active;bookmarkImportBusy=true;
+        try{
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(pick,BOOKMARK_IMPORT_REQUEST);
+        }catch(RuntimeException e){clearBookmarkImport();toast("Dateiauswahl nicht verfügbar.");}
+    }
+    private boolean importOwnerValid(){
+        return bookmarkImportBusy&&!destroyed&&foreground&&bookmarkImportOwner!=null
+            &&active==bookmarkImportOwner&&live(bookmarkImportOwner)&&!isPrivateActive()&&fullscreen.owner()==null;
+    }
+    private void clearBookmarkImport(){bookmarkImportBusy=false;bookmarkImportOwner=null;}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=BOOKMARK_IMPORT_REQUEST||!bookmarkImportBusy)return;
+        android.net.Uri uri=resultCode==RESULT_OK&&data!=null?data.getData():null;
+        if(uri==null||!"content".equals(uri.getScheme())){clearBookmarkImport();return;}
+        Tab owner=bookmarkImportOwner;
+        try{
+            bookmarkImportWorker.submit(()->{
+                try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+                    GeckoBookmarkImport.Parsed parsed=GeckoBookmarkImport.read(in);
+                    runOnUiThread(()->{
+                        if(bookmarkImportOwner!=owner||!importOwnerValid()){if(bookmarkImportOwner==owner)clearBookmarkImport();return;}
+                        previewBookmarkImport(parsed);
+                    });
+                }catch(Exception e){runOnUiThread(()->{
+                    if(bookmarkImportOwner==owner){clearBookmarkImport();if(!destroyed&&foreground&&!isPrivateActive())toast("Ungültiger UTF-8-HTML-Export oder Importlimit erreicht. Nichts verändert.");}
+                });}
+            });
+        }catch(java.util.concurrent.RejectedExecutionException e){clearBookmarkImport();toast("Import momentan nicht verfügbar.");}
+    }
+    private void previewBookmarkImport(GeckoBookmarkImport.Parsed parsed){
+        GeckoBookmarkImport.Merge plan;
+        try{plan=lists.previewImport(parsed);}catch(IllegalArgumentException ex){
+            clearBookmarkImport();toast("Lesezeichen- oder Ordnergrenze erreicht. Nichts verändert.");return;
+        }
+        String message="Neue Lesezeichen: "+plan.links.size()+"\nNeue Ordner: "+plan.folders.size()
+            +"\nBereits vorhanden oder doppelt: "+plan.duplicates
+            +"\nNicht importierbare Adressen: "+plan.excluded
+            +"\n\nVorhandene Lesezeichen und Ordner bleiben erhalten. Nur gefilterte HTTPS-Adressen; keine Seite wird automatisch geöffnet.";
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("HTML-Lesezeichenimport")
+            .setMessage(message).setNegativeButton(plan.hasChanges()?"Abbrechen":"Schließen",null);
+        if(plan.hasChanges())builder.setPositiveButton("Importieren",(d,i)->{
+            if(!importOwnerValid()||!lists.applyImport(parsed,plan)){toast("Import nicht übernommen. Bitte erneut versuchen.");return;}
+            toast(plan.links.size()+" Lesezeichen und "+plan.folders.size()+" Ordner importiert.");
+            showBookmarks("");
+        });
+        AlertDialog dialog=builder.create();bookmarkImportDialog=dialog;
+        dialog.setOnDismissListener(d->{if(bookmarkImportDialog==dialog){bookmarkImportDialog=null;clearBookmarkImport();}});
+        dialog.show();
     }
     private void historySettings(){
         boolean on=lists.historyEnabled();
@@ -1209,7 +1302,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1220,7 +1313,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();

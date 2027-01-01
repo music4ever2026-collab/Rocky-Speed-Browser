@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 
 /** Local-only metadata: deliberately fail closed for sensitive URLs. History stores origins only. */
 final class GeckoListPolicy {
-    static final int MAX_BOOKMARKS=128,MAX_FOLDERS=64,MAX_HISTORY=200,MAX_SUGGESTIONS=6,MAX_DEPTH=8;
+    static final int MAX_BOOKMARKS=512,MAX_FOLDERS=256,MAX_HISTORY=200,MAX_SUGGESTIONS=6,MAX_DEPTH=8;
     private static final Pattern SENSITIVE=Pattern.compile("(^|[/._-])(login|logon|sign-in|signin|signout|logout|auth|oauth|oauth2|sso|idp|identity|account|accounts|password|passwords|passwd|passkey|passkeys|credential|credentials|reset|recovery|callback|token|session|consent|authorize|authorization|verify|verification|2fa|mfa|secure|checkout|payment|payments)([/._-]|$)",Pattern.CASE_INSENSITIVE);
     private GeckoListPolicy(){}
     static String bookmarkUri(String raw){

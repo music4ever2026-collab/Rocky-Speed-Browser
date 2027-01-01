@@ -39,7 +39,7 @@ final class GeckoLists {
         }catch(Exception ignored){}
     }
     private JSONArray array(String key){
-        try{String raw=prefs.getString(key,"[]");if(raw!=null&&raw.length()<=600000)return new JSONArray(raw);}catch(Exception ignored){}
+        try{String raw=prefs.getString(key,"[]");if(raw!=null&&raw.length()<=4_000_000)return new JSONArray(raw);}catch(Exception ignored){}
         return new JSONArray();
     }
     boolean historyEnabled(){return historyEnabled;}
@@ -80,6 +80,34 @@ final class GeckoLists {
         Entry next=new Entry(u,GeckoListPolicy.title(rawTitle,u),folder);
         if(prior==null)bookmarks.add(0,next);else bookmarks.set(bookmarks.indexOf(prior),next);
         saveBookmarks();return true;
+    }
+    GeckoBookmarkImport.Merge previewImport(GeckoBookmarkImport.Parsed source){
+        List<String> urls=new ArrayList<>();for(Entry e:bookmarks)urls.add(e.url);
+        return GeckoBookmarkImport.merge(source,folders,urls);
+    }
+    boolean applyImport(GeckoBookmarkImport.Parsed source,GeckoBookmarkImport.Merge reviewed){
+        // Re-evaluate the exact reviewed plan against current UI-thread state.
+        GeckoBookmarkImport.Merge next;
+        try{next=previewImport(source);}catch(IllegalArgumentException ex){return false;}
+        if(!next.folders.equals(reviewed.folders)||next.links.size()!=reviewed.links.size()
+                ||next.duplicates!=reviewed.duplicates||next.excluded!=reviewed.excluded)return false;
+        for(int i=0;i<next.links.size();i++){
+            GeckoBookmarkImport.Link a=next.links.get(i),b=reviewed.links.get(i);
+            if(!a.url.equals(b.url)||!a.title.equals(b.title)||!a.folder.equals(b.folder))return false;
+        }
+        List<String> nextFolders=new ArrayList<>(folders);nextFolders.addAll(next.folders);
+        List<Entry> nextBookmarks=new ArrayList<>(bookmarks);
+        for(GeckoBookmarkImport.Link link:next.links)nextBookmarks.add(new Entry(link.url,link.title,link.folder));
+        try{
+            JSONArray folderJson=new JSONArray(nextFolders),bookmarkJson=new JSONArray();
+            for(Entry e:nextBookmarks)bookmarkJson.put(new JSONObject().put("url",e.url).put("title",e.title).put("folder",e.folder));
+            String f=folderJson.toString(),b=bookmarkJson.toString();
+            if(f.length()>4_000_000||b.length()>4_000_000)return false;
+            // Publish folders and bookmarks together; never replace the existing list with the file.
+            prefs.edit().putString("folders",f).putString("bookmarks",b).apply();
+            folders.clear();folders.addAll(nextFolders);bookmarks.clear();bookmarks.addAll(nextBookmarks);
+            return true;
+        }catch(Exception e){return false;}
     }
     void remove(String url){Entry e=find(url);if(e!=null){bookmarks.remove(e);saveBookmarks();}}
     private void saveFolders(){prefs.edit().putString("folders",new JSONArray(folders).toString()).apply();}
