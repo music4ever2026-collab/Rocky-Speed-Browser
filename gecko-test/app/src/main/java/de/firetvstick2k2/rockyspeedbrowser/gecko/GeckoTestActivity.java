@@ -65,7 +65,10 @@ public final class GeckoTestActivity extends Activity {
     private boolean narrowToolbar,toolbarHidden;
     private final GeckoFullscreenState<Tab> fullscreen=new GeckoFullscreenState<>();
     private LinearLayout fullscreenControls;
-    private TextView fullscreenOrigin;
+    private TextView fullscreenOrigin,fullscreenPrivacy;
+    private final Runnable hideFullscreenOrigin=()->{
+        if(fullscreen.owner()!=null&&fullscreenOrigin!=null)fullscreenOrigin.setVisibility(View.INVISIBLE);
+    };
     private int previousSystemUi,previousBarsBehavior;
     private boolean changedBarsBehavior;
     private ProgressBar progress;
@@ -112,6 +115,7 @@ public final class GeckoTestActivity extends Activity {
         try {
             if(runtime==null) {
                 GeckoRuntimeSettings settings=new GeckoRuntimeSettings.Builder()
+                        .configFilePath(writeMediaProfile())
                         .javaScriptEnabled(true)
                         .remoteDebuggingEnabled(false)
                         .debugLogging(false).consoleOutput(false)
@@ -130,10 +134,22 @@ public final class GeckoTestActivity extends Activity {
             if(external!=null)openExternal(incoming,external);
             else if(!restored)newTab();
             if(external==null&&isWebIntent(incoming))toast("Nur gültige HTTPS-Weblinks werden geöffnet.");
-        } catch (RuntimeException | LinkageError e) {
+        } catch (java.io.IOException | RuntimeException | LinkageError e) {
             status.setTextColor(WARN);
             status.setText("Gecko konnte nicht gestartet werden. Test-App schließen.");
         }
+    }
+    // Immutable, app-private startup preferences; never read user/site supplied config.
+    // AtomicFile keeps an interrupted write from leaving a partial configuration.
+    private String writeMediaProfile() throws java.io.IOException {
+        java.io.File file=new java.io.File(getNoBackupFilesDir(),"gecko-media-profile.yaml");
+        android.util.AtomicFile atomic=new android.util.AtomicFile(file);
+        byte[] expected=GeckoMediaProfile.startupYaml().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.io.FileOutputStream out=atomic.startWrite();
+        try{out.write(expected);atomic.finishWrite(out);}
+        catch(java.io.IOException|RuntimeException e){atomic.failWrite(out);throw e;}
+        if(!java.util.Arrays.equals(expected,atomic.readFully()))throw new java.io.IOException("Media profile write failed");
+        return file.getAbsolutePath();
     }
     private String readString(String key,String fallback){
         try{return browserSettings.getString(key,fallback);}catch(ClassCastException e){return fallback;}
@@ -300,7 +316,15 @@ public final class GeckoTestActivity extends Activity {
         fullscreenOrigin.setSingleLine(true);fullscreenOrigin.setEllipsize(TextUtils.TruncateAt.END);
         fullscreenOrigin.setPadding(dp(8),dp(5),dp(8),dp(5));fullscreenOrigin.setBackgroundColor(PANEL);
         fullscreenControls.addView(fullscreenOrigin,new LinearLayout.LayoutParams(0,-2,1));
+        fullscreenPrivacy=new TextView(this);fullscreenPrivacy.setText("PRIVAT");fullscreenPrivacy.setTextColor(PRIVATE);
+        fullscreenPrivacy.setTextSize(12);fullscreenPrivacy.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        fullscreenPrivacy.setPadding(dp(6),dp(4),dp(6),dp(4));fullscreenPrivacy.setBackgroundColor(PANEL);
+        fullscreenControls.addView(fullscreenPrivacy,new LinearLayout.LayoutParams(-2,-2));
+        fullscreenPrivacy.setVisibility(View.GONE);
         Button leave=compactButton("×","Vollbild beenden",()->exitFullscreen(fullscreen.owner(),true));
+        // Borderless trusted exit, still a full 48dp touch target.
+        leave.setBackgroundColor(Color.TRANSPARENT);leave.setTextColor(Color.WHITE);
+        leave.setShadowLayer(dp(3),0,dp(1),Color.BLACK);
         LinearLayout.LayoutParams leaveParams=new LinearLayout.LayoutParams(dp(48),dp(48));leaveParams.leftMargin=dp(8);
         fullscreenControls.addView(leave,leaveParams);
         content.addView(fullscreenControls,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));fullscreenControls.setVisibility(View.GONE);
@@ -394,17 +418,22 @@ public final class GeckoTestActivity extends Activity {
         closeFind();dismissSuggestions();
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         if(address.hasFocus())root.requestFocus();
-        fullscreenOrigin.setText((t.privateMode?"PRIVAT · ":"Vollbild · ")+NavigationPolicy.displayHost(t.uri));
-        fullscreenOrigin.setTextColor(t.privateMode?PRIVATE:FG);
+        fullscreenOrigin.removeCallbacks(hideFullscreenOrigin);
+        fullscreenOrigin.setText("Vollbild · "+NavigationPolicy.displayHost(t.uri));
+        fullscreenOrigin.setVisibility(View.VISIBLE);
+        fullscreenPrivacy.setVisibility(t.privateMode?View.VISIBLE:View.GONE);
         chrome.setVisibility(View.GONE);restoreToolbar.setVisibility(View.GONE);
         fullscreenControls.setVisibility(View.VISIBLE);
         applyFullscreenSystemBars(true);
-        // Keep origin, exit affordance, privacy flag and the existing Gecko session.
+        // Brief trusted origin, persistent privacy badge and exit affordance.
+        fullscreenOrigin.postDelayed(hideFullscreenOrigin,3000);
     }
     private void exitFullscreen(Tab t,boolean tellEngine){
         if(t==null)return;
         if(fullscreen.end(t)){
+            fullscreenOrigin.removeCallbacks(hideFullscreenOrigin);
             fullscreenControls.setVisibility(View.GONE);fullscreenOrigin.setText("");
+            fullscreenPrivacy.setVisibility(View.GONE);
             chrome.setVisibility(View.VISIBLE);
             restoreToolbar.setVisibility(toolbarHidden?View.VISIBLE:View.GONE);
             applyFullscreenSystemBars(false);
