@@ -2,6 +2,9 @@ package de.firetvstick2k2.rockyspeedbrowser.gecko;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.net.URI;
+import java.util.HashSet;
+import java.util.Set;
 import java.io.*;
 
 /** Explicit raster-image saves only; never reinterpret an arbitrary response as media. */
@@ -10,7 +13,45 @@ final class GeckoImageSavePolicy {
     private static final int PREFIX=64;
     private GeckoImageSavePolicy(){}
     static String target(String raw,boolean privateMode){
-        return GeckoContextPolicy.copyable(raw,privateMode);
+        if(privateMode||GeckoContextPolicy.openable(raw)==null||raw.length()>2048)return null;
+        URI uri=NavigationPolicy.https(raw);
+        if(uri==null||uri.getRawFragment()!=null)return null;
+        String query=uri.getRawQuery();
+        if(query==null)return GeckoContextPolicy.copyable(raw,false);
+        // Ordinary public CDN image variants: keep the exact displayed URL, but
+        // never replay opaque parameters, signatures, auth tokens or arbitrary values.
+        if(!rasterPath(uri)||GeckoContextPolicy.copyable(raw.substring(0,raw.indexOf('?')),false)==null
+            ||query.length()>256||query.isEmpty())return null;
+        Set<String> seen=new HashSet<>();
+        for(String pair:query.split("&",-1)){
+            String[] parts=pair.split("=",-1);
+            if(parts.length!=2||!seen.add(parts[0])||!variant(parts[0],parts[1]))return null;
+        }
+        return raw;
+    }
+    private static boolean rasterPath(URI uri){
+        String path=uri.getPath();
+        return path!=null&&path.toLowerCase(Locale.ROOT).matches(".*\\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?|ico)");
+    }
+    static boolean directImage(String raw,boolean privateMode){
+        return target(raw,privateMode)!=null&&rasterPath(NavigationPolicy.https(raw));
+    }
+    static boolean pageReady(boolean loading,String error){
+        // Gecko may complete an image document with a generic partial-load result.
+        // Its confirmed TLS origin and exact active page are still required by the caller.
+        return !loading&&("".equals(error)||"Seite nicht vollständig geladen".equals(error));
+    }
+    private static boolean variant(String key,String value){
+        switch(key){
+            case "v":return value.matches("[0-9]{1,14}");
+            case "width":case "height":case "w":case "h":
+                return value.matches("[0-9]{1,5}");
+            case "quality":case "q":return value.matches("[0-9]{1,3}");
+            case "dpr":return value.matches("[0-9](?:\\.[0-9]{1,2})?");
+            case "crop":return value.matches("center|left|right|top|bottom");
+            case "format":return value.matches("jpg|jpeg|png|webp|avif|gif|auto");
+            default:return false;
+        }
     }
     static String mime(String type){
         String m=type==null?"":type.split(";",2)[0].trim().toLowerCase(Locale.ROOT);

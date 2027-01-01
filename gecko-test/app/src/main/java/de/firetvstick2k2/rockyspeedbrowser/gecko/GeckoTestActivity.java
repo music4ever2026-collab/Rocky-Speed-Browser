@@ -771,9 +771,9 @@ public final class GeckoTestActivity extends Activity {
         saveTabs();refresh(false);
     }
     private void dismissContextMenu(){if(contextDialog!=null)contextDialog.dismiss();}
-    private boolean contextValid(Tab t,String page,String base){
+    private boolean contextValid(Tab t,String page,String base,boolean imageOnly){
         return live(t)&&active==t&&foreground&&t.session.isOpen()&&web.getSession()==t.session
-            &&fullscreen.owner()==null&&!t.loading&&t.error.isEmpty()&&java.util.Objects.equals(page,t.uri)
+            &&fullscreen.owner()==null&&(imageOnly?GeckoImageSavePolicy.pageReady(t.loading,t.error):!t.loading&&t.error.isEmpty())&&java.util.Objects.equals(page,t.uri)
             &&GeckoContextPolicy.sourceAllowed(page,t.securityOrigin,base,t.secure)
             &&popupDialog==null&&downloadPrompt==null&&downloadListDialog==null&&bookmarkImportDialog==null&&!bookmarkImportBusy;
     }
@@ -799,9 +799,11 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     private void showContextMenu(Tab owner,GeckoSession.ContentDelegate.ContextElement element){
-        if(element==null||contextDialog!=null||imageFetchBusy||!contextValid(owner,owner.uri,element.baseUri))return;
-        String link=GeckoContextPolicy.openable(element.linkUri);
+        if(element==null||contextDialog!=null||imageFetchBusy)return;
         String image=GeckoContextPolicy.image(element.srcUri,element.type==GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE);
+        boolean imageOnly=!owner.error.isEmpty();
+        if(!contextValid(owner,owner.uri,element.baseUri,imageOnly)||imageOnly&&image==null)return;
+        String link=imageOnly?null:GeckoContextPolicy.openable(element.linkUri);
         if(link==null&&image==null)return;
         web.cancelPull();closeFind();dismissSuggestions();
         List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
@@ -809,13 +811,16 @@ public final class GeckoTestActivity extends Activity {
         contextTarget(owner,"Bild",image,false,labels,actions);
         String page=owner.uri,base=element.baseUri;
         String imageTarget=GeckoImageSavePolicy.target(image,owner.privateMode);
-        if(imageTarget!=null&&GeckoDownloads.supported()){
-            labels.add("Bild speichern");actions.add(()->beginImageSave(owner,page,base,imageTarget));
+        if(image!=null&&!owner.privateMode&&GeckoDownloads.supported()){
+            labels.add("Bild speichern");actions.add(()->{
+                if(imageTarget==null){toast("Diese Bildadresse ist nicht direkt speicherbar.");return;}
+                beginImageSave(owner,page,base,imageTarget);
+            });
         }
         String title=link!=null&&image!=null?"Link und Bild":link!=null?"Link":"Bild";
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(owner.privateMode?"PRIVAT · "+title:title)
             .setItems(labels.toArray(new String[0]),(d,i)->{
-                if(contextDialog!=d||i<0||i>=actions.size()||!contextValid(owner,page,base))return;
+                if(contextDialog!=d||i<0||i>=actions.size()||!contextValid(owner,page,base,imageOnly))return;
                 d.dismiss();actions.get(i).run();
             }).setNegativeButton("Schließen",null).create();
         contextDialog=dialog;contextOwner=owner;
@@ -833,7 +838,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private boolean imageCurrent(Tab owner,String page,String base,long ticket){
         return ticket==imageEpoch&&imageOwner==owner&&!owner.privateMode&&live(owner)&&active==owner&&foreground
-            &&owner.session.isOpen()&&web.getSession()==owner.session&&fullscreen.owner()==null&&!owner.loading&&owner.error.isEmpty()
+            &&owner.session.isOpen()&&web.getSession()==owner.session&&fullscreen.owner()==null&&GeckoImageSavePolicy.pageReady(owner.loading,owner.error)
             &&java.util.Objects.equals(page,owner.uri)&&GeckoContextPolicy.sourceAllowed(page,owner.securityOrigin,base,owner.secure);
     }
     private void imageFailure(Tab owner,String page,String base,long ticket,String message){
@@ -842,7 +847,7 @@ public final class GeckoTestActivity extends Activity {
         cancelImageWork();if(visible)toast(message);
     }
     private void beginImageSave(Tab owner,String page,String base,String uri){
-        if(!contextValid(owner,page,base)||imageFetchBusy||owner.privateMode||
+        if(!contextValid(owner,page,base,true)||imageFetchBusy||owner.privateMode||
             GeckoImageSavePolicy.target(uri,false)==null||!GeckoDownloads.supported()||!downloads.canStart()){
             toast("Bild kann momentan nicht gespeichert werden.");return;
         }
@@ -1193,6 +1198,11 @@ public final class GeckoTestActivity extends Activity {
         menuAction(m,"Lesezeichen",!privateMode,()->showBookmarks(""));
         menuAction(m,"Verlauf",!privateMode,this::showHistory);
         menuAction(m,"Downloads",!privateMode,this::showDownloads);
+        if(opened&&GeckoDownloads.supported()&&GeckoImageSavePolicy.directImage(t.uri,privateMode)
+                &&contextValid(t,t.uri,t.uri,true)){
+            String imagePage=t.uri;
+            menuAction(m,"Bild speichern",true,()->beginImageSave(t,imagePage,imagePage,imagePage));
+        }
         menuAction(m,"Google Passwortmanager",opened&&!privateMode,()->{if(!isPrivateActive())navigate("https://passwords.google.com/");});
         if(privateMode)menuAction(m,"Normaler Tab",true,()->newTab("about:blank",false));
         else menuAction(m,"Privates Fenster",true,this::openPrivateTab);

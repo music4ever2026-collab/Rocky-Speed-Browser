@@ -12,6 +12,30 @@ public class GeckoImageSavePolicyTest {
         assertNull(GeckoImageSavePolicy.target("data:image/png;base64,abc",false));
         assertNull(GeckoImageSavePolicy.target(URL+"?token=abc",false));
     }
+    @Test public void publicCdnVariantsRetainExactQuery(){
+        String jpg=URL+".jpg?v=1763876285&width=900&crop=center";
+        assertEquals(jpg,GeckoImageSavePolicy.target(jpg,false));
+        assertTrue(GeckoImageSavePolicy.accepts(jpg,jpg,true,200,false,300,"image/jpeg"));
+        assertTrue(GeckoImageSavePolicy.directImage(jpg,false));
+        assertFalse(GeckoImageSavePolicy.directImage(URL,false));
+        assertNull(GeckoImageSavePolicy.target(jpg,true));
+    }
+    @Test public void imageVariantsRejectOpaqueOrAmbiguousParameters(){
+        String jpg=URL+".jpg?";
+        for(String q:new String[]{"token=abc","sig=123","v=1&width=100&width=200","width=%31","width=1&","v=1#x","v=1&redirect=2","v=abc","crop=../x","width=1;token=2",""}){
+            assertNull(q,GeckoImageSavePolicy.target(jpg+q,false));
+        }
+        assertNull(GeckoImageSavePolicy.target(URL+"?width=900",false));
+        assertNull(GeckoImageSavePolicy.target("https://example.org/account/photo.jpg?width=900",false));
+        assertNull(GeckoImageSavePolicy.target("https://user@example.org/photo.jpg?width=900",false));
+    }
+    @Test public void partialImagePageStillRequiresFinishedRecognizedState(){
+        assertTrue(GeckoImageSavePolicy.pageReady(false,""));
+        assertTrue(GeckoImageSavePolicy.pageReady(false,"Seite nicht vollständig geladen"));
+        assertFalse(GeckoImageSavePolicy.pageReady(true,""));
+        assertFalse(GeckoImageSavePolicy.pageReady(false,"Navigation blockiert"));
+        assertFalse(GeckoImageSavePolicy.pageReady(false,"TLS-Fehler"));
+    }
     @Test public void strictResponseAndSize(){
         assertTrue(GeckoImageSavePolicy.accepts(URL,URL,true,200,false,300,"image/png"));
         assertTrue(GeckoImageSavePolicy.accepts(URL,URL,true,200,false,-1,"image/png"));
