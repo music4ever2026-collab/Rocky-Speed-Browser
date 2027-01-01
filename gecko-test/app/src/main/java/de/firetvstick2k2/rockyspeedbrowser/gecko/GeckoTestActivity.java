@@ -50,6 +50,10 @@ public final class GeckoTestActivity extends Activity {
     private GeckoDownloads downloads;
     private AlertDialog downloadPrompt,downloadListDialog,bookmarkImportDialog,contextDialog,dataDialog,httpsUpgradeDialog;
     private Tab httpsUpgradeOwner;
+    private AlertDialog connectionInfoDialog;
+    private Tab connectionInfoOwner;
+    private String connectionInfoText="";
+    private boolean websiteWarningIcon;
     private AlertDialog tabOverviewDialog;
     private LinearLayout tabOverviewRows;
     private List<Tab> tabOverviewTabs=new ArrayList<>();
@@ -103,6 +107,8 @@ public final class GeckoTestActivity extends Activity {
         String rememberedUri=GeckoTabState.BLANK, pendingRestore;
         String attemptedHttpsUpgrade;
         boolean back,forward,loading,secure;
+        GeckoConnectionStatus connectionStatus=GeckoConnectionStatus.NOT_REPORTED;
+        void clearConnection(){secure=false;securityOrigin="";connectionStatus=GeckoConnectionStatus.NOT_REPORTED;}
         int progress,scrollY;
         Tab(Tab parent,boolean desktop){this(parent,desktop,parent!=null&&parent.privateMode);}
         Tab(Tab parent,boolean desktop,boolean privateMode) {
@@ -297,6 +303,7 @@ public final class GeckoTestActivity extends Activity {
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setTextColor(FG);address.setHintTextColor(MUTED);address.setHint("Adresse oder Suche");
         address.setTextSize(16);address.setPadding(dp(8),0,dp(8),0);address.setBackground(buttonBg());
+        address.setCompoundDrawablePadding(dp(4));
         address.setOnFocusChangeListener((v,focused)->{
             if(active==null)return;
             if(focused){setAddressText("about:blank".equals(active.uri)?"":active.uri);address.selectAll();}
@@ -309,7 +316,8 @@ public final class GeckoTestActivity extends Activity {
         compactRow.addView(address,addressParams);
         newButton=compactButton("+","Neuer Tab",this::newTab);addCompact(newButton,false);
         count=compactButton("0","Tabs",this::showTabs);addCompact(count,false);
-        menuButton=compactButton("☰","Browser-Menü",()->{});menuButton.setOnClickListener(v->showMenu(menuButton));addCompact(menuButton,true);
+        menuButton=compactButton("☰","Browser-Menü",()->{});menuButton.setOnClickListener(v->showMenu(menuButton));
+        menuButton.setOnLongClickListener(v->{if(active==null||NavigationPolicy.https(active.uri)==null&&active.error.isEmpty())return false;showConnectionInfo();return true;});addCompact(menuButton,true);
         chrome.addView(compactRow,new LinearLayout.LayoutParams(-1,dp(48)));
         suggestions=new ScrollView(this);suggestions.setBackground(buttonBg());suggestionRows=new LinearLayout(this);suggestionRows.setOrientation(LinearLayout.VERTICAL);
         suggestions.addView(suggestionRows,new ScrollView.LayoutParams(-1,-2));chrome.addView(suggestions,new LinearLayout.LayoutParams(-1,0));suggestions.setVisibility(View.GONE);
@@ -321,6 +329,7 @@ public final class GeckoTestActivity extends Activity {
         chrome.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)chrome.post(()->reflowToolbar(chrome.getWidth()));});
         buildFindBar();
         status=new TextView(this);status.setTextSize(12);status.setTextColor(MUTED);status.setPadding(dp(4),dp(2),dp(4),dp(2));
+        status.setOnClickListener(v->showConnectionInfo());
         status.setMaxLines(3);chrome.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         chrome.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));root.addView(chrome);
@@ -511,7 +520,7 @@ public final class GeckoTestActivity extends Activity {
         Tab t=active;if(t==null||!t.session.isOpen())return;
         closeFind();
         if(t.loading){t.session.stop();t.loading=false;t.error="Angehalten";setRemembered(t,GeckoTabState.BLANK);refresh(false);}
-        else {t.error="";t.secure=false;t.session.reload();refresh(false);}
+        else {t.error="";t.clearConnection();t.session.reload();refresh(false);}
     }
     private void historyPage(boolean forward){
         Tab t=active;if(t==null||!t.session.isOpen())return;
@@ -551,7 +560,7 @@ public final class GeckoTestActivity extends Activity {
         closeFind();
         if(address.hasFocus())root.requestFocus();
         clearRememberedForChange(t,uri);
-        t.error="";t.loading=true;t.secure=false;t.progress=0;t.securityOrigin="";
+        t.error="";t.loading=true;t.clearConnection();t.progress=0;
         // No mutation or special-case handling of a Google OAuth URI.
         t.session.loadUri(uri);refresh(false);
     }
@@ -604,7 +613,7 @@ public final class GeckoTestActivity extends Activity {
         if(tabs.size()>=MAX_TABS){toast("Maximal acht Test-Tabs. Bitte einen Tab schließen und den Link erneut öffnen.");return;}
         if(!uri.equals(incoming.getDataString()))toast("HTTP-Link wird ausschließlich als HTTPS geöffnet.");
         if(downloadListDialog!=null)downloadListDialog.dismiss();
-        dismissTabOverview();
+        dismissTabOverview();dismissConnectionInfo();
         // Always open a normal, independent tab. Existing pages, including login
         // popups, are not overwritten. New tabs inherit the explicit desktop default.
         if(isPrivateActive())toast("Externer Link öffnet einen normalen Tab.");
@@ -629,7 +638,7 @@ public final class GeckoTestActivity extends Activity {
                 return;
             }
         }
-        if(active!=t){dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
+        if(active!=t){dismissConnectionInfo();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();web.cancelPull();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();}
         if(popupDialog!=null&&popupOwner!=t)popupDialog.dismiss();
         if(active!=t&&active!=null&&active.session.isOpen())active.session.setActive(false);
         active=t;
@@ -650,6 +659,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void close(Tab t){
         if(!live(t))return;
+        if(connectionInfoOwner==t)dismissConnectionInfo();
         if(fullscreen.owner()==t)exitFullscreen(t,true);
         if(findOwner==t)closeFind();
         if(contextOwner==t)dismissContextMenu();
@@ -683,12 +693,58 @@ public final class GeckoTestActivity extends Activity {
         progress.setProgress(t.progress);progress.setVisibility(t.loading?View.VISIBLE:View.GONE);
         String host=NavigationPolicy.displayHost(t.uri);
         boolean verified=t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin);
-        String msg=!t.error.isEmpty()?t.error:t.loading?"Lädt …":verified?"TLS bestätigt":NavigationPolicy.https(t.uri)!=null?"TLS nicht bestätigt":"Bereit";
-        status.setText((t.privateMode?"PRIVAT · ":"")+host+" · "+msg);
-        status.setTextColor(!t.error.isEmpty()||(!verified&&NavigationPolicy.https(t.uri)!=null)?WARN:t.privateMode?PRIVATE:verified?BLUE:MUTED);
-        // Private mode is always marked, also if the toolbar is hidden.
-        status.setVisibility(!t.privateMode&&t.error.isEmpty()&&!t.loading&&(verified||isHome(t))?View.GONE:View.VISIBLE);
-        address.setContentDescription((t.privateMode?"Privater Tab – ":"")+(verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche"));
+        String msg=!t.error.isEmpty()?t.error:t.loading?"Lädt …":verified?"TLS bestätigt":NavigationPolicy.https(t.uri)!=null?t.connectionStatus.unverifiedLabel():"Bereit";
+        boolean urgent=t.connectionStatus.requiresVisibleWarning(t.error);
+        boolean warning=!t.error.isEmpty()||(!t.loading&&!verified&&NavigationPolicy.https(t.uri)!=null)||urgent;
+        updateWebsiteWarning(warning);
+        // Ordinary messages move to Website-Meldungen. Keep genuine blocks and
+        // unambiguous security warnings prominent, plus the private-mode badge.
+        status.setText(urgent?(t.privateMode?"PRIVAT · ":"")+host+" · "+(!t.error.isEmpty()?msg:t.connectionStatus.unverifiedLabel()):t.privateMode?"PRIVAT":"");
+        status.setTextColor(urgent?WARN:PRIVATE);
+        status.setVisibility(urgent||t.privateMode?View.VISIBLE:View.GONE);
+        address.setContentDescription((t.privateMode?"Privater Tab – ":"")+(warning?"Adresse oder Suche – Website-Meldungen beachten":verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche"));
+        refreshConnectionInfo();
+    }
+    private void updateWebsiteWarning(boolean warning){
+        if(websiteWarningIcon==warning)return;
+        websiteWarningIcon=warning;
+        android.graphics.drawable.Drawable icon=warning?getDrawable(android.R.drawable.ic_dialog_alert):null;
+        if(icon!=null){icon=icon.mutate();icon.setTint(WARN);icon.setBounds(0,0,dp(18),dp(18));}
+        address.setCompoundDrawablesRelative(null,null,icon,null);
+        menuButton.setContentDescription(warning?"Browser-Menü – Website-Meldungen vorhanden":"Browser-Menü");
+        menuButton.setTextColor(warning?WARN:FG);
+        restoreToolbar.setTextColor(warning?WARN:FG);
+        restoreToolbar.setContentDescription(warning?"Browserleiste einblenden – Website-Meldungen vorhanden":"Browserleiste einblenden");
+    }
+    private void dismissConnectionInfo(){if(connectionInfoDialog!=null)connectionInfoDialog.dismiss();}
+    private String connectionDetails(Tab t){
+        boolean verified=t.secure&&!t.loading&&NavigationPolicy.origin(t.uri).equals(t.securityOrigin)&&t.error.isEmpty();
+        String details=t.loading&&!t.connectionStatus.requiresVisibleWarning(t.error)?"Seite lädt. Der Verbindungsstatus wird noch ausgewertet.":verified
+                ?"Gecko bestätigt die sichere Verbindung zur angezeigten Herkunft."
+                :t.connectionStatus.unverifiedDetails();
+        String error=t.error.isEmpty()?"":"\n\nLadezustand: "+t.error;
+        return NavigationPolicy.displayHost(t.uri)+"\n\n"+details+error
+                +(verified?"":"\n\nKeine bestätigte TLS-Verbindung. Gib auf dieser Seite keine sensiblen Daten ein, solange die Prüfung nicht eindeutig ist.")
+                +"\n\nHTTPS-only, Zertifikatsprüfung und Safe Browsing bleiben aktiv.";
+    }
+    private void showConnectionInfo(){
+        Tab t=active;
+        if(!foreground||!live(t)||!t.session.isOpen()||NavigationPolicy.https(t.uri)==null&&t.error.isEmpty())return;
+        if(connectionInfoDialog!=null&&connectionInfoDialog.isShowing()){refreshConnectionInfo();return;}
+        String details=connectionDetails(t);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Website-Meldungen").setMessage(details)
+                .setPositiveButton("Schließen",null).create();
+        connectionInfoDialog=dialog;connectionInfoOwner=t;connectionInfoText=details;
+        if(hasPrivateTabs()&&dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d->{if(connectionInfoDialog==dialog){connectionInfoDialog=null;connectionInfoOwner=null;connectionInfoText="";}});
+        dialog.show();
+    }
+    private void refreshConnectionInfo(){
+        AlertDialog dialog=connectionInfoDialog;Tab t=connectionInfoOwner;
+        if(dialog==null)return;
+        if(!foreground||!live(t)||active!=t||NavigationPolicy.https(t.uri)==null&&t.error.isEmpty()){dialog.dismiss();return;}
+        String details=connectionDetails(t);
+        if(!details.equals(connectionInfoText)){connectionInfoText=details;dialog.setMessage(details);}
     }
     private void buildFindBar(){
         findBar=new LinearLayout(this);findBar.setOrientation(LinearLayout.VERTICAL);findBar.setPadding(0,dp(3),0,0);
@@ -775,7 +831,7 @@ public final class GeckoTestActivity extends Activity {
             // Gecko's documented browser display modes, not a custom UA identity.
             settings.setUserAgentMode(enable?GeckoSessionSettings.USER_AGENT_MODE_DESKTOP:GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
             settings.setViewportMode(enable?GeckoSessionSettings.VIEWPORT_MODE_DESKTOP:GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
-            if(reload){t.secure=false;t.error="";t.session.reload();}
+            if(reload){t.clearConnection();t.error="";t.session.reload();}
         }catch(RuntimeException e){
             try{settings.setUserAgentMode(oldUa);settings.setViewportMode(oldViewport);}catch(RuntimeException ignored){}
             toast("Ansichtswechsel nicht möglich.");return;
@@ -833,6 +889,7 @@ public final class GeckoTestActivity extends Activity {
                 beginImageSave(owner,page,base,imageTarget);
             });
         }
+        labels.add("Website-Meldungen");actions.add(this::showConnectionInfo);
         String title=link!=null&&image!=null?"Link und Bild":link!=null?"Link":"Bild";
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(owner.privateMode?"PRIVAT · "+title:title)
             .setItems(labels.toArray(new String[0]),(d,i)->{
@@ -971,7 +1028,7 @@ public final class GeckoTestActivity extends Activity {
                         if(request.hasUserGesture&&!request.isRedirect)t.attemptedHttpsUpgrade=null;
                         boolean offered=offerHttpsUpgrade(t,request.uri,request.target==TARGET_WINDOW_NEW,request.hasUserGesture||request.isRedirect);
                         t.error=offered?"HTTP blockiert – sichere Alternative möglich":"Navigation blockiert: nur HTTPS";
-                        t.secure=false;t.loading=false;if(fullscreen.owner()==t)exitFullscreen(t,true);
+                        t.clearConnection();t.loading=false;if(fullscreen.owner()==t)exitFullscreen(t,true);
                         setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);
                     }
                     return GeckoResult.deny();
@@ -986,9 +1043,9 @@ public final class GeckoTestActivity extends Activity {
                 if(fullscreen.owner()==t&&!NavigationPolicy.origin(t.uri).equals(NavigationPolicy.origin(uri)))exitFullscreen(t,true);
                 if(active==t&&!java.util.Objects.equals(t.uri,uri)){cancelImageWork();dismissContextMenu();web.cancelPull();}
                 if(findOwner==t&&!java.util.Objects.equals(t.uri,uri))closeFind();
-                if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.secure=false;t.error="Nicht unterstützte Seite";s.stop();setRemembered(t,GeckoTabState.BLANK);}
+                if(uri==null||!NavigationPolicy.allowed(uri)){t.uri="about:blank";t.clearConnection();t.error="Nicht unterstützte Seite";s.stop();setRemembered(t,GeckoTabState.BLANK);}
                 else {
-                    if(!NavigationPolicy.origin(uri).equals(NavigationPolicy.origin(t.uri))){t.secure=false;t.securityOrigin="";}
+                    if(!NavigationPolicy.origin(uri).equals(NavigationPolicy.origin(t.uri))){t.clearConnection();}
                     t.uri=uri;
                     if(!t.loading&&t.secure)rememberConfirmed(t);else clearRememberedForChange(t,uri);
                 }
@@ -1013,7 +1070,7 @@ public final class GeckoTestActivity extends Activity {
                 if(live(t)){
                     if(NavigationPolicy.allowed(uri))t.uri=uri;
                     if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();
-                    t.secure=false;t.securityOrigin="";t.loading=false;setRemembered(t,GeckoTabState.BLANK);
+                    t.clearConnection();t.loading=false;setRemembered(t,GeckoTabState.BLANK);
                     boolean blockedSecurity=error.category==WebRequestError.ERROR_CATEGORY_SECURITY||
                              error.category==WebRequestError.ERROR_CATEGORY_SAFEBROWSING;
                     if(blockedSecurity){if(httpsUpgradeOwner==t)dismissHttpsUpgrade();t.error="Sicherheitsfehler – Seite blockiert";}
@@ -1031,13 +1088,14 @@ public final class GeckoTestActivity extends Activity {
         t.session.setProgressDelegate(new GeckoSession.ProgressDelegate(){
             @Override public void onPageStart(GeckoSession s,String uri){
                 if(!live(t))return;
+                if(connectionInfoOwner==t)dismissConnectionInfo();
                 if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();
                 if(fullscreen.owner()==t)exitFullscreen(t,true);
                 if(findOwner==t)closeFind();
-                if(!NavigationPolicy.allowed(uri)){s.stop();t.secure=false;t.loading=false;t.error="Navigation blockiert: nur HTTPS";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
+                if(!NavigationPolicy.allowed(uri)){s.stop();t.clearConnection();t.loading=false;t.error="Navigation blockiert: nur HTTPS";setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);return;}
                 if(httpsUpgradeOwner==t)dismissHttpsUpgrade();
                 clearRememberedForChange(t,uri);
-                t.uri=uri;t.secure=false;t.securityOrigin="";t.loading=true;t.error="";t.progress=0;t.scrollY=0;
+                t.uri=uri;t.clearConnection();t.loading=true;t.error="";t.progress=0;t.scrollY=0;
                 if(active==t){attachSelected(t);refresh(true);}
             }
             @Override public void onProgressChange(GeckoSession s,int p){if(live(t)){t.progress=p;if(active==t)refresh(false);}}
@@ -1047,8 +1105,9 @@ public final class GeckoTestActivity extends Activity {
             @Override public void onSecurityChange(GeckoSession s,SecurityInformation security){
                 if(!live(t))return;
                 String current=NavigationPolicy.origin(t.uri), origin=NavigationPolicy.origin(security.origin);
-                t.secure=security.isSecure&&!security.isException&&!current.isEmpty()&&current.equals(origin)
-                        &&security.mixedModeActive!=SecurityInformation.CONTENT_LOADED&&security.mixedModePassive!=SecurityInformation.CONTENT_LOADED;
+                t.connectionStatus=GeckoConnectionStatus.fromReport(current,origin,security.isSecure,security.isException,
+                        security.mixedModeActive==SecurityInformation.CONTENT_LOADED||security.mixedModePassive==SecurityInformation.CONTENT_LOADED);
+                t.secure=t.connectionStatus==GeckoConnectionStatus.VERIFIED;
                 t.securityOrigin=t.secure?origin:"";if(!t.secure&&contextOwner==t)dismissContextMenu();if(!t.secure&&imageOwner==t)cancelImageWork();if(!t.secure&&fullscreen.owner()==t)exitFullscreen(t,true);
                 if(!t.loading)rememberConfirmed(t);if(active==t){recordVisit(t);refresh(false);}
             }
@@ -1062,8 +1121,8 @@ public final class GeckoTestActivity extends Activity {
             }
             @Override public void onCloseRequest(GeckoSession s){if(live(t)&&t.opener!=null)web.post(()->{if(live(t))close(t);});}
             @Override public void onFocusRequest(GeckoSession s){if(live(t)&&foreground&&t.opener==active)select(t);}
-            @Override public void onCrash(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();t.loading=false;t.secure=false;t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
-            @Override public void onKill(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();t.loading=false;t.secure=false;t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onCrash(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();t.loading=false;t.clearConnection();t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onKill(GeckoSession s){if(live(t)){if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();t.loading=false;t.clearConnection();t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
         });
         t.session.setPermissionDelegate(new GeckoSession.PermissionDelegate(){
             @Override public void onAndroidPermissionsRequest(GeckoSession s,String[] permissions,Callback callback){callback.reject();}
@@ -1316,6 +1375,7 @@ public final class GeckoTestActivity extends Activity {
         menuAction(m,"Zurück",opened&&t.back,()->historyPage(false));
         menuAction(m,"Vorwärts",opened&&t.forward,()->historyPage(true));
         menuAction(m,opened&&t.loading?"Stopp":"Neu laden",opened,this::reloadPage);
+        menuAction(m,"Website-Meldungen",opened&&(NavigationPolicy.https(t.uri)!=null||!t.error.isEmpty()),this::showConnectionInfo);
         String bookmark=opened&&!privateMode?GeckoListPolicy.bookmarkUri(t.uri):null;
         boolean saved=bookmark!=null&&lists.find(bookmark)!=null;
         menuAction(m,saved?"★ Lesezeichen bearbeiten":"☆ Lesezeichen speichern",opened&&!privateMode&&bookmark!=null&&!t.loading&&t.secure,()->bookmarkPage());
@@ -1655,7 +1715,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();}
-    @Override protected void onPause(){saveTabs();foreground=false;dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -1666,7 +1726,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        saveTabs();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        saveTabs();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs))if(t.session.isOpen())t.session.close();
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
