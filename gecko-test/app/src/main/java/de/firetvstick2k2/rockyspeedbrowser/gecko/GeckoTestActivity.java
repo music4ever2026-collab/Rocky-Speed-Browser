@@ -705,12 +705,24 @@ public final class GeckoTestActivity extends Activity {
         address.setContentDescription((t.privateMode?"Privater Tab – ":"")+(warning?"Adresse oder Suche – Website-Meldungen beachten":verified?"Adresse oder Suche – TLS bestätigt":"Adresse oder Suche"));
         refreshConnectionInfo();
     }
+    private android.graphics.drawable.Drawable websiteWarningDrawable(){
+        android.graphics.drawable.Drawable icon=getDrawable(android.R.drawable.ic_dialog_alert);
+        if(icon!=null){icon=icon.mutate();icon.setTint(WARN);icon.setBounds(0,0,dp(18),dp(18));}
+        return icon;
+    }
+    private CharSequence websiteMessagesTitle(boolean warning){
+        if(!warning)return "Website-Meldungen";
+        android.text.SpannableString label=new android.text.SpannableString("⚠ Website-Meldungen");
+        android.graphics.drawable.Drawable icon=websiteWarningDrawable();
+        Object marker=icon==null?new android.text.style.ForegroundColorSpan(WARN):
+                new android.text.style.ImageSpan(icon,android.text.style.DynamicDrawableSpan.ALIGN_BASELINE);
+        label.setSpan(marker,0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return label;
+    }
     private void updateWebsiteWarning(boolean warning){
         if(websiteWarningIcon==warning)return;
         websiteWarningIcon=warning;
-        android.graphics.drawable.Drawable icon=warning?getDrawable(android.R.drawable.ic_dialog_alert):null;
-        if(icon!=null){icon=icon.mutate();icon.setTint(WARN);icon.setBounds(0,0,dp(18),dp(18));}
-        address.setCompoundDrawablesRelative(null,null,icon,null);
+        address.setCompoundDrawablesRelative(null,null,warning?websiteWarningDrawable():null,null);
         menuButton.setContentDescription(warning?"Browser-Menü – Website-Meldungen vorhanden":"Browser-Menü");
         menuButton.setTextColor(warning?WARN:FG);
         restoreToolbar.setTextColor(warning?WARN:FG);
@@ -1227,7 +1239,7 @@ public final class GeckoTestActivity extends Activity {
     private boolean menuOwnerCurrent(Tab owner){
         return foreground&&live(owner)&&active==owner;
     }
-    private void menuAction(android.view.Menu menu,Tab owner,String title,boolean enabled,Runnable run){
+    private void menuAction(android.view.Menu menu,Tab owner,CharSequence title,boolean enabled,Runnable run){
         menu.add(title).setEnabled(enabled).setOnMenuItemClickListener(item->{
             if(menuOwnerCurrent(owner))run.run();
             return true;
@@ -1391,7 +1403,7 @@ public final class GeckoTestActivity extends Activity {
         boolean notices=opened&&(NavigationPolicy.https(t.uri)!=null||!t.error.isEmpty());
         // Warnings stay quickly accessible; normal connection details live in
         // Seitenaktionen and are also available by long-press on the menu button.
-        if(notices&&websiteWarningIcon)menuAction(main,t,"Website-Meldungen",true,this::showConnectionInfo);
+        if(notices&&websiteWarningIcon)menuAction(main,t,websiteMessagesTitle(true),true,this::showConnectionInfo);
         android.view.SubMenu pageActions=main.addSubMenu("Seitenaktionen");
         menuAction(pageActions,t,"Adresse eingeben / suchen",true,this::focusAddress);
         menuAction(pageActions,t,"Zurück",opened&&t.back,()->historyPage(false));
@@ -1413,7 +1425,7 @@ public final class GeckoTestActivity extends Activity {
         menuAction(pageActions,t,"Seitensuche",page,this::showFind);
         if(!privateMode)menuAction(pageActions,t,"Adresse teilen",page&&PageToolsPolicy.shareable(t.uri,t.secure)!=null,this::sharePage);
         menuAction(pageActions,t,"Webseitenansicht: Leiste ausblenden",opened&&NavigationPolicy.https(t.uri)!=null,this::hideToolbar);
-        menuAction(pageActions,t,"Website-Meldungen",notices,this::showConnectionInfo);
+        menuAction(pageActions,t,websiteMessagesTitle(notices&&websiteWarningIcon),notices,this::showConnectionInfo);
         // Keep About reachable in private mode, without exposing normal settings.
         if(privateMode)menuAction(main,t,"Über Rocky Gecko",true,this::showAbout);
         else menuAction(main,t,"Einstellungen",true,this::showSettings);
