@@ -168,7 +168,7 @@ public final class GeckoTestActivity extends Activity {
         String external=externalLink(incoming);
         // Never retain an incoming URL or replay its extras on activity recreation.
         clearIncomingIntent();
-        lists=new GeckoLists(this);downloads=new GeckoDownloads(this);
+        lists=new GeckoLists(this);downloads=GeckoDownloads.get(this);
         if(!uploadCachePrepared){uploadCachePrepared=true;uploadWorker.execute(()->GeckoUploadFiles.eraseAbandoned(uploadCache()));}
         browserSettings=getSharedPreferences(SETTINGS,MODE_PRIVATE);
         searchEngine=SearchEngine.fromId(readString("search-engine","GOOGLE"));
@@ -717,6 +717,7 @@ public final class GeckoTestActivity extends Activity {
     }
     private void close(Tab t){
         if(!live(t))return;
+        if(downloads.ownsSession(t.session)){toast("Dieser Tab gehört zu einem laufenden Download. Bitte warten oder den Download abbrechen.");return;}
         if(connectionInfoOwner==t)dismissConnectionInfo();
         if(active==t)dismissLocalSearch();
         if(uploadRequest!=null&&uploadRequest.owner==t)cancelWebsiteUpload();
@@ -1510,8 +1511,10 @@ public final class GeckoTestActivity extends Activity {
     }
     private void dismissTabOverview(){if(parkDialog!=null)parkDialog.dismiss();if(tabOverviewDialog!=null)tabOverviewDialog.dismiss();}
     private void confirmCloseAllTabs(){
+        if(downloads.activeCount()>0){toast("Bitte laufende Downloads beenden oder warten.");return;}
         new AlertDialog.Builder(this).setTitle("Alle Tabs schließen?").setMessage("Alle geöffneten Tabs werden geschlossen. Normale Website-Daten bleiben erhalten; private Sitzungen werden beendet.")
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
+             .setNegativeButton("Abbrechen",null).setPositiveButton("Schließen",(d,i)->{
+                if(downloads.activeCount()>0){toast("Bitte laufende Downloads beenden oder warten.");return;}
                 cancelSourceView();cancelWebsiteUpload();dismissHttpsUpgrade();exitFullscreen(fullscreen.owner(),true);closeFind();if(downloadPrompt!=null)downloadPrompt.dismiss();if(popupDialog!=null)popupDialog.dismiss();
                 if(web.getSession()!=null)web.releaseSession();
                 for(Tab t:new ArrayList<>(tabs)) {tabs.remove(t);if(t.session.isOpen())t.session.close();eraseTabUploads(t);}
@@ -1569,9 +1572,9 @@ public final class GeckoTestActivity extends Activity {
                 if(!live(owner)||active!=owner||!foreground||(image&&!imageCurrent(owner,page,base,imageTicket)))return;
                 try{
                     response.setReadTimeoutMillis(30_000);
-                    handed[0]=downloads.start(name,mime,length,input,limit);
+                    handed[0]=downloads.start(name,mime,length,input,limit,image?null:owner.session);
                 }catch(RuntimeException ignored){}
-                if(handed[0]){toast("Download gestartet.");root.post(()->{if(!destroyed&&foreground)showDownloads();});}
+                if(handed[0]){toast("Download gestartet · kann im Hintergrund weiterlaufen.");root.post(()->{if(!destroyed&&foreground)showDownloads();});}
                 else toast("Download konnte nicht gestartet werden.");
             }).create();
         downloadPrompt=dialog;downloadPromptOwner=owner;imageDownloadPrompt=image;
@@ -1597,6 +1600,14 @@ public final class GeckoTestActivity extends Activity {
         });
         LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(8),dp(4),dp(8),0);
         wrap.addView(homeText("Android-Ordner Downloads · maximal 2 gleichzeitig",13,MUTED,false));
+        wrap.addView(homeText("Bestätigte Downloads laufen mit Android-Dienst weiter",13,MUTED,false));
+        if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            wrap.addView(button("Download-Benachrichtigungen erlauben","Optionale Download-Benachrichtigungen",()->{
+                if(!foreground||isPrivateActive())return;
+                if(downloadListDialog!=null)downloadListDialog.dismiss();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},735);
+            }),new LinearLayout.LayoutParams(-1,dp(48)));
+        }
         downloadSearch=dialogInput("","Dateiname suchen");downloadSearch.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});downloadSearch.setTextColor(FG);downloadSearch.setHintTextColor(MUTED);
         wrap.addView(downloadSearch,new LinearLayout.LayoutParams(-1,dp(48)));
         downloadFilter=new Spinner(this);ArrayAdapter<String> filters=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,GeckoLocalSearch.DOWNLOAD_FILTERS);
@@ -1662,6 +1673,7 @@ public final class GeckoTestActivity extends Activity {
                 if(i==0)openDownload(job);else {downloads.remove(job);refreshDownloads();}
             }).setNegativeButton("Schließen",null).show();
         }else{
+            if(job.lifetime.outstanding()){toast("Der Download wird gerade aufgeräumt.");return;}
             new AlertDialog.Builder(this).setTitle(job.name).setMessage(job.label()+"\nDatei bei Bedarf erneut über die Webseite herunterladen.")
                 .setNegativeButton("Schließen",null).setPositiveButton("Aus Liste entfernen",(d,i)->{downloads.remove(job);refreshDownloads();}).show();
         }
@@ -2190,11 +2202,7 @@ public final class GeckoTestActivity extends Activity {
         if(sourceView!=null||cacheClearing||siteDataClearing||httpsUpgradeDialog!=null||imageFetchBusy||downloadPrompt!=null||downloadListDialog!=null||
                 bookmarkImportBusy||bookmarkExportOwner!=null||uploadRequest!=null||uploadWorkerBusy||popupDialog!=null||contextDialog!=null||fullscreen.owner()!=null)return true;
         for(Tab t:tabs)if(t.loading)return true;
-        for(GeckoDownloads.Job job:downloads.snapshot()){
-            GeckoDownloads.State state=job.state.get();
-            if(state==GeckoDownloads.State.RUNNING||state==GeckoDownloads.State.SAVING)return true;
-        }
-        return false;
+        return downloads.activeCount()>0;
     }
     private void confirmClearCache(Tab owner){
         if(!dataOwnerValid(owner))return;
@@ -2375,7 +2383,7 @@ public final class GeckoTestActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        downloadRates.clear();cancelSourceView();sourceUi.removeCallbacksAndMessages(null);sourceWorker.shutdownNow();cancelWebsiteUpload();uploadWorker.shutdownNow();siteDataUi.removeCallbacks(siteDataTick);saveTabs();dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();clearBookmarkExport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();if(downloads!=null)downloads.shutdown();if(popupDialog!=null)popupDialog.dismiss();
+        downloadRates.clear();cancelSourceView();sourceUi.removeCallbacksAndMessages(null);sourceWorker.shutdownNow();cancelWebsiteUpload();uploadWorker.shutdownNow();siteDataUi.removeCallbacks(siteDataTick);saveTabs();dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();clearBookmarkExport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();/* Confirmed transfers belong to the process-local service, not this Activity. */if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
         for(Tab t:new ArrayList<>(tabs)){if(t.session.isOpen())t.session.close();eraseTabUploads(t);}
         tabs.clear();active=null;lastNormal=null;super.onDestroy();

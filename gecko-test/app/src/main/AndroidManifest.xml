@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- User-confirmed transfers only; foreground service notification is generic and optional permission is user-selected. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- User-initiated APK opens only; Android retains per-source approval and installation confirmation. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- No Android account access or private-files permission.
@@ -9,6 +13,8 @@
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">
+        <service android:name=".GeckoDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" android:stopWithTask="true"/>
         <activity android:name=".GeckoTestActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard"
             android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="false">
