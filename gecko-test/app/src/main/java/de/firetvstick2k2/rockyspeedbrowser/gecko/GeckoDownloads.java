@@ -65,6 +65,8 @@ final class GeckoDownloads {
     private final Handler ui=new Handler(Looper.getMainLooper());
     // Access only on the main looper: counts ensure one finished transfer cannot deboost another.
     private final java.util.IdentityHashMap<GeckoSession,Integer> priorities=new java.util.IdentityHashMap<>();
+    // Detached transfer owners survive Activity recreation, but cannot open new pages or prompts.
+    private final Set<GeckoSession> retired=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private GeckoDownloads(Context context){
         app=context.getApplicationContext();resolver=app.getContentResolver();prefs=app.getSharedPreferences("gecko-downloads-v1",Context.MODE_PRIVATE);
         try{
@@ -113,6 +115,34 @@ final class GeckoDownloads {
         if(session==null)return false;
         for(Job j:jobs)if(j.owner==session&&j.lifetime.outstanding())return true;return false;
     }
+    int retiredSessionCount(){return retired.size();} // main looper only
+    boolean retireSession(GeckoSession session){
+        if(!ownsSession(session)||!session.isOpen())return false;
+        retired.add(session);
+        try{
+            session.setScrollDelegate(null);session.setProgressDelegate(null);
+            session.setNavigationDelegate(new GeckoSession.NavigationDelegate(){
+                @Override public org.mozilla.geckoview.GeckoResult<org.mozilla.geckoview.AllowOrDeny> onLoadRequest(GeckoSession s,LoadRequest r){return org.mozilla.geckoview.GeckoResult.deny();}
+                @Override public org.mozilla.geckoview.GeckoResult<GeckoSession> onNewSession(GeckoSession s,String uri){return org.mozilla.geckoview.GeckoResult.fromValue(null);}
+            });
+            session.setContentDelegate(new GeckoSession.ContentDelegate(){
+                @Override public void onExternalResponse(GeckoSession s,org.mozilla.geckoview.WebResponse response){if(response!=null)discard(response.body);}
+                @Override public void onCrash(GeckoSession s){failSession(s,"Gecko-Sitzung abgestürzt");}
+                @Override public void onKill(GeckoSession s){failSession(s,"Gecko-Sitzung beendet");}
+            });
+            session.setPermissionDelegate(new GeckoSession.PermissionDelegate(){
+                @Override public void onAndroidPermissionsRequest(GeckoSession s,String[] permissions,Callback callback){callback.reject();}
+                @Override public org.mozilla.geckoview.GeckoResult<Integer> onContentPermissionRequest(GeckoSession s,ContentPermission permission){return org.mozilla.geckoview.GeckoResult.fromValue(ContentPermission.VALUE_DENY);}
+                @Override public void onMediaPermissionRequest(GeckoSession s,String uri,MediaSource[] video,MediaSource[] audio,MediaCallback callback){callback.reject();}
+            });
+            session.setPromptDelegate(new GeckoSession.PromptDelegate(){});
+            session.setFocused(false);
+            return true;
+        }catch(RuntimeException e){retired.remove(session);failSession(session,"Gecko-Sitzung konnte nicht erhalten werden");return false;}
+    }
+    synchronized void failSession(GeckoSession session,String reason){
+        for(Job job:jobs)if(job.owner==session&&job.state.compareAndSet(State.RUNNING,State.FAILED)){job.failure=reason;stopStream(job);}
+    }
     // Called only on the main UI thread from the explicit "Speichern" button.
     synchronized boolean start(String name,String mime,long length,InputStream input,long limit,GeckoSession owner){
         if(Looper.myLooper()!=Looper.getMainLooper()||input==null||!canStart()||limit<=0||limit>GeckoDownloadPolicy.HARD_LIMIT||length < -1||length>limit)return false;
@@ -134,7 +164,11 @@ final class GeckoDownloads {
         GeckoSession owner=job.owner;job.owner=null;if(owner==null)return;
         int count=priorities.getOrDefault(owner,0);
         if(count>1)priorities.put(owner,count-1);
-        else{priorities.remove(owner);if(owner.isOpen())try{owner.setPriorityHint(GeckoSession.PRIORITY_DEFAULT);}catch(RuntimeException ignored){}}
+        else{
+            priorities.remove(owner);
+            if(retired.remove(owner)){if(owner.isOpen())try{owner.close();}catch(RuntimeException ignored){}}
+            else if(owner.isOpen())try{owner.setPriorityHint(GeckoSession.PRIORITY_DEFAULT);}catch(RuntimeException ignored){}
+        }
     }
     private void finish(Job job){
         if(job.lifetime.finish())ui.post(()->releasePriority(job));
@@ -170,8 +204,19 @@ final class GeckoDownloads {
         if(jobs.contains(job)&&job.state.compareAndSet(State.RUNNING,State.CANCELLED))stopStream(job);
     }
     synchronized void remove(Job job){
-        State state=job.state.get();if(state==State.RUNNING||state==State.SAVING||job.lifetime.outstanding())return;
+        if(!GeckoDownloadPolicy.removable(job.state.get().name(),job.lifetime.outstanding()))return;
         jobs.remove(job);saveCompleted();
+    }
+    synchronized int clearFinished(){
+        int before=jobs.size();jobs.removeIf(j->GeckoDownloadPolicy.removable(j.state.get().name(),j.lifetime.outstanding()));
+        if(before!=jobs.size())saveCompleted();return before-jobs.size();
+    }
+    synchronized GeckoDownloadNotice progressNotice(){
+        List<GeckoDownloadNotice.Entry> active=new ArrayList<>();
+        for(Job j:jobs)if(j.lifetime.outstanding()){
+            State state=j.state.get();active.add(new GeckoDownloadNotice.Entry(j.bytes,j.total,state==State.RUNNING&&!j.lifetime.waiting()));
+        }
+        return GeckoDownloadNotice.aggregate(active);
     }
     private synchronized boolean track(Uri uri){
         pending.add(uri.toString());
@@ -219,14 +264,17 @@ final class GeckoDownloads {
             phase="Datenübertragung oder Schreiben unterbrochen";
             try(InputStream in=job.input;OutputStream out=resolver.openOutputStream(dst,"w")){
                 if(in==null||out==null)throw new IOException("stream");
-                byte[] buffer=new byte[65536];int n;
-                while((n=in.read(buffer))!=-1){
+                byte[] buffer=new byte[65536];
+                for(;;){
+                    if(job.state.get()!=State.RUNNING)throw new IOException("cancelled");
+                    phase="Netzwerk oder Gecko-Datenstrom unterbrochen";
+                    int n=in.read(buffer);if(n<0)break;
                     if(job.state.get()!=State.RUNNING)throw new IOException("cancelled");
                     if(n==0)continue;
                     if(job.bytes>job.limit-n){phase="Dateigrößenlimit erreicht";throw new IOException("limit");}
-                    out.write(buffer,0,n);job.bytes+=n;
+                    phase="Schreiben auf Android-Speicher unterbrochen";out.write(buffer,0,n);job.bytes+=n;
                 }
-                out.flush();
+                phase="Schreiben auf Android-Speicher unterbrochen";out.flush();
             }
             phase="Übertragung unvollständig (Dateigröße stimmt nicht)";
             if(job.bytes>job.limit||!GeckoDownloadPolicy.complete(job.bytes,job.total))throw new IOException("length");
@@ -238,7 +286,7 @@ final class GeckoDownloads {
             untrack(dst);saveCompleted();
         }catch(Exception error){
             if(job.state.compareAndSet(State.RUNNING,State.FAILED)||job.state.compareAndSet(State.SAVING,State.FAILED))
-                job.failure=error instanceof java.io.InterruptedIOException?"Zeitüberschreitung oder Unterbrechung":phase;
+                job.failure=GeckoDownloadPolicy.failureReason(error,phase);
         }finally{
             InputStream in=job.input;job.input=null;if(in!=null)try{in.close();}catch(Exception ignored){}
             if(dst!=null&&ownDownloadUri(dst)&&!published){

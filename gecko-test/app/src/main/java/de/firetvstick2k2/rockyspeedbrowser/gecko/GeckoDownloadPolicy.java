@@ -69,6 +69,12 @@ final class GeckoDownloadPolicy {
         return m;
     }
     static boolean complete(long actual,long expected){return actual>=0&&actual<=HARD_LIMIT&&(expected<0||actual==expected);}
+    static boolean removable(String state,boolean outstanding){return !outstanding&&("COMPLETE".equals(state)||"FAILED".equals(state)||"CANCELLED".equals(state));}
+    // Only classify known Gecko/Java errors; never display exception messages, URLs or server headers.
+    static String failureReason(Exception error,String phase){
+        if(error instanceof java.io.InterruptedIOException||error instanceof java.io.IOException&&"Timed out".equals(error.getMessage()))return "Zeitüberschreitung oder Unterbrechung";
+        return phase;
+    }
     static String bytes(long value){
         if(value<0)return "Größe unbekannt";
         return String.format(Locale.GERMANY,"%.1f MB",value/1_000_000.0);

@@ -612,7 +612,7 @@ public final class GeckoTestActivity extends Activity {
     }
     // A Gecko-created popup reserves a slot even while the engine is opening it.
     private int residentTabs(){
-        int n=0;for(Tab tab:tabs)if(tab.pendingRestore==null||tab.session.isOpen())n++;
+        int n=downloads.retiredSessionCount();for(Tab tab:tabs)if(tab.pendingRestore==null||tab.session.isOpen())n++;
         return n;
     }
     private boolean canCreateTab(){return GeckoTabState.canCreate(tabs.size(),residentTabs());}
@@ -711,9 +711,10 @@ public final class GeckoTestActivity extends Activity {
         saveTabs();
     }
     private void attachSelected(Tab t){
-        if(!live(t)||active!=t||!t.session.isOpen())return;
+        // Do not repeatedly attach/deactivate an invisible Gecko surface from background page callbacks.
+        if(!foreground||!live(t)||active!=t||!t.session.isOpen())return;
         if(web.getSession()!=t.session)web.setSession(t.session);
-        t.session.setActive(foreground);
+        t.session.setActive(true);
     }
     private void close(Tab t){
         if(!live(t))return;
@@ -1363,8 +1364,8 @@ public final class GeckoTestActivity extends Activity {
             }
             @Override public void onCloseRequest(GeckoSession s){if(live(t)&&t.opener!=null)web.post(()->{if(live(t))close(t);});}
             @Override public void onFocusRequest(GeckoSession s){if(live(t)&&foreground&&t.opener==active)select(t);}
-            @Override public void onCrash(GeckoSession s){if(live(t)){if(uploadRequest!=null&&uploadRequest.owner==t)cancelWebsiteUpload();if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();if(sourceView!=null&&sourceView.owner==t)cancelSourceView();t.loading=false;t.clearConnection();t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
-            @Override public void onKill(GeckoSession s){if(live(t)){if(uploadRequest!=null&&uploadRequest.owner==t)cancelWebsiteUpload();if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();if(sourceView!=null&&sourceView.owner==t)cancelSourceView();t.loading=false;t.clearConnection();t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onCrash(GeckoSession s){downloads.failSession(s,"Gecko-Sitzung abgestürzt");if(live(t)){if(uploadRequest!=null&&uploadRequest.owner==t)cancelWebsiteUpload();if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();if(sourceView!=null&&sourceView.owner==t)cancelSourceView();t.loading=false;t.clearConnection();t.error="Gecko-Tab abgestürzt; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
+            @Override public void onKill(GeckoSession s){downloads.failSession(s,"Gecko-Sitzung beendet");if(live(t)){if(uploadRequest!=null&&uploadRequest.owner==t)cancelWebsiteUpload();if(contextOwner==t)dismissContextMenu();if(imageOwner==t)cancelImageWork();if(sourceView!=null&&sourceView.owner==t)cancelSourceView();t.loading=false;t.clearConnection();t.error="Gecko-Tab beendet; bitte schließen";exitFullscreen(t,false);setRemembered(t,GeckoTabState.BLANK);if(active==t)refresh(false);}}
         });
         t.session.setPermissionDelegate(new GeckoSession.PermissionDelegate(){
             @Override public void onAndroidPermissionsRequest(GeckoSession s,String[] permissions,Callback callback){callback.reject();}
@@ -1571,7 +1572,7 @@ public final class GeckoTestActivity extends Activity {
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(d,i)->{
                 if(!live(owner)||active!=owner||!foreground||(image&&!imageCurrent(owner,page,base,imageTicket)))return;
                 try{
-                    response.setReadTimeoutMillis(30_000);
+                    response.setReadTimeoutMillis(120_000); // finite stall allowance, not a second request
                     handed[0]=downloads.start(name,mime,length,input,limit,image?null:owner.session);
                 }catch(RuntimeException ignored){}
                 if(handed[0]){toast("Download gestartet · kann im Hintergrund weiterlaufen.");root.post(()->{if(!destroyed&&foreground)showDownloads();});}
@@ -1601,11 +1602,20 @@ public final class GeckoTestActivity extends Activity {
         LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(8),dp(4),dp(8),0);
         wrap.addView(homeText("Android-Ordner Downloads · maximal 2 gleichzeitig",13,MUTED,false));
         wrap.addView(homeText("Bestätigte Downloads laufen mit Android-Dienst weiter",13,MUTED,false));
+        wrap.addView(button("Liste leeren","Nur fertige und beendete Download-Einträge entfernen",this::confirmClearDownloads),new LinearLayout.LayoutParams(-1,dp(48)));
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             wrap.addView(button("Download-Benachrichtigungen erlauben","Optionale Download-Benachrichtigungen",()->{
                 if(!foreground||isPrivateActive())return;
                 if(downloadListDialog!=null)downloadListDialog.dismiss();
                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},735);
+            }),new LinearLayout.LayoutParams(-1,dp(48)));
+        }
+        android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);
+        if(nm!=null&&(!nm.areNotificationsEnabled()||GeckoDownloadService.notificationsBlocked(nm))){
+            wrap.addView(button("Benachrichtigungseinstellungen","Android-Einstellungen für Download-Fortschritt",()->{
+                if(!foreground||isPrivateActive())return;
+                try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+                catch(RuntimeException e){toast("Bitte in Android App-Info → Benachrichtigungen erlauben.");}
             }),new LinearLayout.LayoutParams(-1,dp(48)));
         }
         downloadSearch=dialogInput("","Dateiname suchen");downloadSearch.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});downloadSearch.setTextColor(FG);downloadSearch.setHintTextColor(MUTED);
@@ -1627,6 +1637,15 @@ public final class GeckoTestActivity extends Activity {
             if(downloadListDialog==dialog){downloadRates.clear();downloadListDialog=null;downloadListView=null;downloadAdapter=null;downloadSearch=null;downloadFilter=null;displayedDownloads=new ArrayList<>();displayedDownloadLabels=new ArrayList<>();}
         });
         dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);refreshDownloads();
+    }
+    private void confirmClearDownloads(){
+        if(!foreground||isPrivateActive()||downloadListDialog==null)return;
+        new AlertDialog.Builder(this).setTitle("Download-Liste leeren?")
+            .setMessage("Fertige, abgebrochene und fehlgeschlagene Einträge werden entfernt. Gespeicherte Dateien und laufende Downloads bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Liste leeren",(dialog,i)->{
+                if(!foreground||isPrivateActive())return;
+                int removed=downloads.clearFinished();refreshDownloads();toast(removed+" Einträge entfernt · Dateien bleiben erhalten.");
+            }).show();
     }
     private void refreshDownloads(){
         downloadUi.removeCallbacks(downloadTick);
@@ -2372,7 +2391,7 @@ public final class GeckoTestActivity extends Activity {
         }
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(siteDataClearing||waitingForSiteData){if(!waitingForSiteData)beginSiteDataWait();else refreshSiteDataWait();return;}if(active!=null)attachSelected(active);if(downloadListDialog!=null)refreshDownloads();processBookmarkExport();processSourceExport();resumeWebsiteFile();}
-    @Override protected void onPause(){saveTabs();foreground=false;downloadRates.clear();if(sourceView==null||!sourceView.exportPicking)cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen())active.session.setActive(false);super.onPause();}
+    @Override protected void onPause(){saveTabs();foreground=false;downloadRates.clear();if(sourceView==null||!sourceView.exportPicking)cancelSourceView();if(uploadRequest!=null&&!uploadRequest.picking)cancelWebsiteUpload();siteDataUi.removeCallbacks(siteDataTick);dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();dismissContextMenu();if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();exitFullscreen(fullscreen.owner(),true);downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();closeFind();dismissSuggestions();if(popupDialog!=null)popupDialog.dismiss();if(active!=null&&active.session.isOpen()&&!downloads.ownsSession(active.session))active.session.setActive(false);super.onPause();}
     @Override public void onBackPressed(){
         if(fullscreen.owner()!=null){exitFullscreen(fullscreen.owner(),true);return;}
         if(suggestions!=null&&suggestions.getVisibility()==View.VISIBLE){dismissSuggestions();return;}
@@ -2385,7 +2404,10 @@ public final class GeckoTestActivity extends Activity {
     @Override protected void onDestroy(){
         downloadRates.clear();cancelSourceView();sourceUi.removeCallbacksAndMessages(null);sourceWorker.shutdownNow();cancelWebsiteUpload();uploadWorker.shutdownNow();siteDataUi.removeCallbacks(siteDataTick);saveTabs();dismissLocalSearch();dismissConnectionInfo();dismissTabOverview();dismissHttpsUpgrade();dismissDataDialog();cancelImageWork();imageProbeWorker.shutdownNow();dismissContextMenu();exitFullscreen(fullscreen.owner(),true);closeFind();destroyed=true;if(web!=null)web.cancelPull();if(bookmarkImportDialog!=null)bookmarkImportDialog.dismiss();clearBookmarkImport();clearBookmarkExport();bookmarkImportWorker.shutdownNow();downloadUi.removeCallbacks(downloadTick);if(downloadPrompt!=null)downloadPrompt.dismiss();if(downloadListDialog!=null)downloadListDialog.dismiss();/* Confirmed transfers belong to the process-local service, not this Activity. */if(popupDialog!=null)popupDialog.dismiss();
         if(web!=null&&web.getSession()!=null)web.releaseSession();
-        for(Tab t:new ArrayList<>(tabs)){if(t.session.isOpen())t.session.close();eraseTabUploads(t);}
+        for(Tab t:new ArrayList<>(tabs)){
+            // GeckoView owns visibility; an explicitly confirmed stream keeps only its detached session until cleanup.
+            if(t.session.isOpen()&&!downloads.retireSession(t.session))t.session.close();eraseTabUploads(t);
+        }
         tabs.clear();active=null;lastNormal=null;super.onDestroy();
     }
 }

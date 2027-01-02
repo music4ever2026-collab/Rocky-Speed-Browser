@@ -30,4 +30,21 @@ public class GeckoDownloadPolicyTest {
         assertFalse(GeckoDownloadPolicy.apkReady(GeckoDownloadPolicy.HARD_LIMIT+1,GeckoDownloadPolicy.HARD_LIMIT+1,false,true));
     }
     @Test public void safeMimeAndProgress(){assertEquals("application/vnd.android.package-archive",GeckoDownloadPolicy.mime("application/octet-stream","Rocky.apk"));assertEquals("application/octet-stream",GeckoDownloadPolicy.mime("bad type","file.bin"));assertTrue(GeckoDownloadPolicy.progress(50,100).startsWith("50 %"));assertTrue(GeckoDownloadPolicy.progress(50,-1).contains("unbekannt"));}
+    @Test public void onlyTerminalCleanedEntriesCanBeRemoved(){
+        assertTrue(GeckoDownloadPolicy.removable("COMPLETE",false));
+        assertTrue(GeckoDownloadPolicy.removable("FAILED",false));
+        assertTrue(GeckoDownloadPolicy.removable("CANCELLED",false));
+        assertFalse(GeckoDownloadPolicy.removable("FAILED",true));
+        assertFalse(GeckoDownloadPolicy.removable("COMPLETE",true));
+        assertFalse(GeckoDownloadPolicy.removable("RUNNING",false));
+        assertFalse(GeckoDownloadPolicy.removable("SAVING",false));
+        assertFalse(GeckoDownloadPolicy.removable(null,false));
+    }
+    @Test public void geckoTimeoutIsRecognizedWithoutLeakingMessages(){
+        String phase="Netzwerk unterbrochen";
+        assertEquals("Zeitüberschreitung oder Unterbrechung",GeckoDownloadPolicy.failureReason(new java.io.IOException("Timed out"),phase));
+        assertEquals("Zeitüberschreitung oder Unterbrechung",GeckoDownloadPolicy.failureReason(new java.io.InterruptedIOException(),phase));
+        assertEquals(phase,GeckoDownloadPolicy.failureReason(new java.io.IOException("https://example.org/private?token=hidden"),phase));
+    }
+
 }
